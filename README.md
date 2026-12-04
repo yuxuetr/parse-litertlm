@@ -1,88 +1,84 @@
-# Rust 项目初始化模版
+# `parse-litertlm`
 
-## 环境设置
+Pure-Rust, zero-copy binary parser and **3-layer hierarchical DAG extractor** for `.litertlm` model containers (and standalone `.tflite` files) — with zero Python and zero C++ runtime dependencies.
 
-### 安装 Rust
+Designed to inspect modern LiteRT-LM bundles including multi-section multimodal models (Gemma 3n / Gemma 4) and 35B+ hybrid linear-attention + MoE models (Qwen3.5 / Qwen4-35B-A3B) via read-only `mmap` without paging multi-GB `TFLiteWeights` sections into memory.
+
+## Features
+
+- **Exact `.litertlm` container parser** (`src/container.rs`):
+  - Validates the 32-byte prefix (`LITERTLM` magic, SemVer `major.minor.patch`, 4-byte padding, `header_end_offset`), FlatBuffers `LiteRTLMMetaData`, all `AnySectionDataType` variants (including `TFLiteWeights` and forward-compatible `Unknown(u8)`), typed `VData` key-value attributes, and optional SHA-256 verification.
+- **Complete 3-layer hierarchical DAG IR** (`src/dag.rs`, `src/tflite.rs`):
+  - **Container layer**: sections directory, `TFLiteModel` sections, and `TFLiteWeights` references.
+  - **Model layer**: `SignatureDef` ports, `ExternalBufferGroup`s, operator histogram, weight breakdown (inline vs v3c appended `Buffer.offset`/`size` vs v3d `ExternalBuffer`), and explicit cross-subgraph call graph (`STABLEHLO_COMPOSITE`, `CALL_ONCE`, `IF`, `WHILE` / `STABLEHLO_WHILE`, `STABLEHLO_CUSTOM_CALL`, `STABLEHLO_REDUCE` / `REDUCE_WINDOW` / `SCATTER` / `SORT` / `CASE`).
+  - **Subgraph layer**: tensors (roles including `State` for KV Cache / Gated DeltaNet recurrent & conv states, dynamic `shape_signature`, `INT4` / `INT2` / `FP8`, `BlockwiseQuantization` / `MultiAxisQuantization`), operators (dual-track `OperatorCode`, `BuiltinOptions` + `BuiltinOptions2`, FlexBuffers decoding for `CUSTOM` and `StableHLOComposite` attributes with raw-hex fallback), and explicit directed dataflow edges.
+- **Exporters & CLI** (`src/export.rs`, `src/main.rs`):
+  - `inspect`: human-readable terminal summary.
+  - `dag`: lossless JSON export of the full 3-layer DAG.
+  - `dot`: Graphviz `.dot` export with subgraph/signature selection, composite cluster expansion, weight folding/expansion, and `--op-range` slicing.
+
+## Quick Start
 
 ```bash
-curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+# Build release binary (no external flatc required; bindings are checked in)
+cargo build --release
+
+# 1. Inspect container sections, signatures, subgraphs, call graph, and op stats
+cargo run --release -- inspect model.litertlm
+
+# Optional: verify SHA-256 digests recorded in section attributes
+cargo run --release -- inspect model.litertlm --verify-sha256
+
+# 2. Export the complete lossless 3-layer DAG as JSON
+cargo run --release -- dag model.litertlm -o model_dag.json
+
+# Filter to a specific TFLiteModel section and emit compact JSON
+cargo run --release -- dag model.litertlm --section 3 --compact -o prefill_decode.json
+
+# 3. Export a subgraph as Graphviz DOT (select by subgraph index, name, or SignatureDef key)
+cargo run --release -- dot model.litertlm --subgraph decode -o decode.dot
+
+# Expand STABLEHLO_COMPOSITE decomposition subgraphs and slice ops 0..64
+cargo run --release -- dot model.litertlm \
+  --subgraph decode \
+  --expand-composites \
+  --op-range 0..64 \
+  -o decode_slice.dot
 ```
 
-### 安装 VSCode 插件
+Standalone `.tflite` files (detected via the `"TFL3"` identifier) are also accepted by `inspect`, `dag`, and `dot`.
 
-- crates: Rust 包管理
-- Even Better TOML: TOML 文件支持
-- Better Comments: 优化注释显示
-- Error Lens: 错误提示优化
-- GitLens: Git 增强
-- Github Copilot: 代码提示
-- indent-rainbow: 缩进显示优化
-- Prettier - Code formatter: 代码格式化
-- REST client: REST API 调试
-- rust-analyzer: Rust 语言支持
-- Rust Test lens: Rust 测试支持
-- Rust Test Explorer: Rust 测试概览
-- TODO Highlight: TODO 高亮
-- vscode-icons: 图标优化
-- YAML: YAML 文件支持
+## Library Usage
 
-### 安装 cargo generate
+```rust
+use parse_litertlm::{DotOptions, ParseOptions, export, parse_litertlm_file};
 
-cargo generate 是一个用于生成项目模板的工具。它可以使用已有的 github repo 作为模版生成新的项目。
+fn inspect_model(path: &str) -> Result<(), parse_litertlm::ParseError> {
+  let dag = parse_litertlm_file(path, &ParseOptions::default())?;
+  println!("{}", export::format_summary(&dag));
 
-```bash
-cargo install cargo-generate
+  if let Some(model) = dag.models.first() {
+    let dot = export::to_dot(model, &DotOptions::default())?;
+    println!("{dot}");
+  }
+  Ok(())
+}
 ```
 
-在新的项目会使用 `yuxuetr/rust-template` 模版生成基本的代码：
+## Updating Upstream FlatBuffers Schemas
+
+Generated Rust bindings live in `src/schema/` so standard builds need no `flatc` installation. To refresh from upstream `LiteRT-LM` and `LiteRT` schemas (using `flatc` matching the `flatbuffers` crate version in `Cargo.toml`):
 
 ```bash
-cargo generate yuxuetr/rust-template
+FETCH=1 ./scripts/gen_schemas.sh
 ```
 
-### 安装 pre-commit
-
-pre-commit 是一个代码检查工具，可以在提交代码前进行代码检查。
+## Development & Quality Checks
 
 ```bash
-pipx install pre-commit
-```
-
-安装成功后运行 `pre-commit install` 即可。
-
-### 安装 Cargo deny
-
-Cargo deny 是一个 Cargo 插件，可以用于检查依赖的安全性。
-
-```bash
-cargo install --locked cargo-deny
-```
-
-### 安装 typos
-
-typos 是一个拼写检查工具。
-
-```bash
-cargo install typos-cli
-```
-
-### 安装 git cliff
-
-git cliff 是一个生成 changelog 的工具。
-
-```bash
-cargo install git-cliff
-```
-
-此操作是在Github Actions中完成。
-在本项目模版中的Github Actions(`.github/workflows/build.yml`)配置触发Github Actions的分支是
-main分支，触发生成`CHANGELOG.md`是需要提交`tag`时触发，也就是提交tag版本时会触发，如果需要
-设置每次提交main分支触发，则删掉`if: startsWith(github.ref, 'refs/tags/')`
-
-### 安装 cargo nextest
-
-cargo nextest 是一个 Rust 增强测试工具。
-
-```bash
-cargo install cargo-nextest --locked
+cargo fmt -- --check
+cargo clippy --all-targets --all-features --tests --benches -- -D warnings
+cargo nextest run --all-features
+typos
+cargo deny check
 ```
