@@ -4,7 +4,7 @@
 
 - [x] **Task 1** *(DONE)*: Initialize Git baseline on `main` and create `feat/parse-litertlm-dag` branch
 - [x] **Task 2** *(DONE)*: Write design specification (`docs/design.md`) and `TODOs.md`
-- [ ] **Task 3**: Fetch upstream `.fbs` schemas (`LiteRT-LM` + `LiteRT`), install matching `flatc`, generate Rust bindings in `src/schema/`, and configure `Cargo.toml`
+- [x] **Task 3** *(DONE)*: Fetch upstream `.fbs` schemas (`LiteRT-LM` + `LiteRT`), install matching `flatc`, generate Rust bindings in `src/schema/`, and configure `Cargo.toml`
 - [ ] **Task 4**: Implement `error.rs` and `.litertlm` container parser (`container.rs`) with unit tests covering 32B prefix, sections, metadata, bounds checks, and SHA-256
 - [ ] **Task 5**: Implement 3-layer DAG IR (`dag.rs`) and zero-copy TFLite hierarchical DAG parser (`tflite.rs`) with FlexBuffers decoding, composite/control-flow call graphs, and v3c/v3d weight storage tests
 - [ ] **Task 6**: Implement terminal summary + Graphviz `.dot` exporters (`export.rs`), library facade (`lib.rs`), and CLI binary (`main.rs`) with end-to-end tests
