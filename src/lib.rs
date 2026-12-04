@@ -21,7 +21,7 @@ pub use crate::dag::{
   SubgraphRef, TensorNode, TensorRole, TensorStorage, WeightSectionRef, WeightSummary,
 };
 pub use crate::error::ParseError;
-pub use crate::export::{DotOptions, SubgraphSelector};
+pub use crate::export::{DotOptions, SubgraphSelector, SummaryOptions};
 pub use crate::tflite::ModelContext;
 
 /// Opens a `.litertlm` file via read-only memory mapping and parses its full 3-layer DAG.

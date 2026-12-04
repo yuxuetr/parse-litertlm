@@ -88,15 +88,23 @@ pub struct ExternalBufferGroupInfo {
 }
 
 /// Aggregated constant weight statistics across all subgraphs of a model.
+///
+/// Byte counts are deduplicated by physical storage identity (`buffer_index` for inline,
+/// `(offset, size)` for v3c appended, `(group_index, offset, length)` for v3d external)
+/// so shared buffers referenced by multiple signatures (e.g. `prefill_128` / `prefill_1024` / `decode`)
+/// are not double-counted.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct WeightSummary {
-  pub inline_tensors: usize,
+  pub inline_unique_buffers: usize,
+  pub inline_tensor_refs: usize,
   pub inline_bytes: u64,
-  pub appended_tensors: usize,
+  pub appended_unique_buffers: usize,
+  pub appended_tensor_refs: usize,
   pub appended_bytes: u64,
-  pub external_tensors: usize,
+  pub external_unique_spans: usize,
+  pub external_tensor_refs: usize,
   pub external_bytes: u64,
-  pub total_weight_bytes: u64,
+  pub total_unique_weight_bytes: u64,
 }
 
 /// Cross-subgraph call relationship (composite decomposition or control flow).

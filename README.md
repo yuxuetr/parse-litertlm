@@ -26,6 +26,9 @@ cargo build --release
 # 1. Inspect container sections, signatures, subgraphs, call graph, and op stats
 cargo run --release -- inspect model.litertlm
 
+# List every composite decomposition subgraph instead of grouping by family
+cargo run --release -- inspect model.litertlm --all-subgraphs
+
 # Optional: verify SHA-256 digests recorded in section attributes
 cargo run --release -- inspect model.litertlm --verify-sha256
 

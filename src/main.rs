@@ -5,7 +5,7 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 
-use parse_litertlm::export::{self, DotOptions, SubgraphSelector};
+use parse_litertlm::export::{self, DotOptions, SubgraphSelector, SummaryOptions};
 use parse_litertlm::{
   ParseError, ParseOptions, Sha256CheckStatus, parse_litertlm_file, parse_tflite_file,
 };
@@ -33,6 +33,9 @@ enum Command {
     /// Verify recorded SHA-256 digests across all container sections (reads full section bytes).
     #[arg(long)]
     verify_sha256: bool,
+    /// List every composite decomposition subgraph and every individual call edge.
+    #[arg(long)]
+    all_subgraphs: bool,
   },
 
   /// Export the complete lossless 3-layer hierarchical DAG as JSON.
@@ -98,20 +101,30 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
       file,
       section,
       verify_sha256,
+      all_subgraphs,
     } => {
       let opts = ParseOptions {
         include_quant_arrays: false,
         verify_sha256,
         section_filter: section,
       };
+      let summary_opts = SummaryOptions {
+        show_all_subgraphs: all_subgraphs,
+      };
       if detect_standalone_tflite(&file)? {
         let model = parse_tflite_file(&file, &opts).map_err(|e| e.to_string())?;
-        print!("{}", export::format_model_summary(&model));
+        print!(
+          "{}",
+          export::format_model_summary_with_options(&model, &summary_opts)
+        );
         return Ok(ExitCode::SUCCESS);
       }
 
       let dag = parse_litertlm_file(&file, &opts).map_err(|e| e.to_string())?;
-      print!("{}", export::format_summary(&dag));
+      print!(
+        "{}",
+        export::format_summary_with_options(&dag, &summary_opts)
+      );
       if let Some(checks) = &dag.sha256_checks
         && checks
           .iter()

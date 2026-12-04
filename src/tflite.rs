@@ -73,7 +73,7 @@ pub fn parse_tflite_bytes(
   let opcodes = model.operator_codes();
   let buffers = model.buffers();
   let mut operator_histogram: BTreeMap<String, usize> = BTreeMap::new();
-  let mut weight_summary = WeightSummary::default();
+  let mut weight_tracker = WeightTracker::default();
   let mut subgraph_call_edges = Vec::new();
   let mut subgraphs = Vec::new();
 
@@ -95,12 +95,14 @@ pub fn parse_tflite_bytes(
         alias_map,
         options,
         &mut operator_histogram,
-        &mut weight_summary,
+        &mut weight_tracker,
         &mut subgraph_call_edges,
       )?;
       subgraphs.push(sg_dag);
     }
   }
+
+  let weight_summary = weight_tracker.into_summary();
 
   Ok(ModelDag {
     section_index: context.section_index,
@@ -216,7 +218,7 @@ fn parse_subgraph<'a>(
   signature_aliases: Option<&HashMap<usize, Vec<String>>>,
   options: &ParseOptions,
   operator_histogram: &mut BTreeMap<String, usize>,
-  weight_summary: &mut WeightSummary,
+  weight_tracker: &mut WeightTracker,
   subgraph_call_edges: &mut Vec<SubgraphCallEdge>,
 ) -> Result<SubgraphDag, ParseError> {
   let inputs: Vec<usize> = raw_sg.inputs().map_or_else(Vec::new, |v| {
@@ -286,7 +288,7 @@ fn parse_subgraph<'a>(
     tensors.reserve(raw_tensors.len());
     for (t_idx, raw_t) in raw_tensors.iter().enumerate() {
       let storage = resolve_tensor_storage(t_idx, raw_t, buffers, external_buffers)?;
-      accumulate_weight_summary(weight_summary, &storage);
+      weight_tracker.record(&storage);
 
       let is_graph_input = input_set.contains(&t_idx);
       let is_graph_output = output_set.contains(&t_idx);
@@ -472,24 +474,66 @@ fn resolve_tensor_storage(
   Ok(TensorStorage::None)
 }
 
-fn accumulate_weight_summary(summary: &mut WeightSummary, storage: &TensorStorage) {
-  match storage {
-    TensorStorage::None => {}
-    TensorStorage::Inline { size_bytes, .. } => {
-      summary.inline_tensors += 1;
-      summary.inline_bytes = summary.inline_bytes.saturating_add(*size_bytes);
-      summary.total_weight_bytes = summary.total_weight_bytes.saturating_add(*size_bytes);
+#[derive(Default)]
+struct WeightTracker {
+  inline_buffers: HashSet<u32>,
+  appended_spans: HashSet<(u64, u64)>,
+  external_spans: HashSet<(u32, u64, u64)>,
+  summary: WeightSummary,
+}
+
+impl WeightTracker {
+  fn record(&mut self, storage: &TensorStorage) {
+    match storage {
+      TensorStorage::None => {}
+      TensorStorage::Inline {
+        buffer_index,
+        size_bytes,
+      } => {
+        self.summary.inline_tensor_refs += 1;
+        if self.inline_buffers.insert(*buffer_index) {
+          self.summary.inline_unique_buffers += 1;
+          self.summary.inline_bytes = self.summary.inline_bytes.saturating_add(*size_bytes);
+          self.summary.total_unique_weight_bytes = self
+            .summary
+            .total_unique_weight_bytes
+            .saturating_add(*size_bytes);
+        }
+      }
+      TensorStorage::AppendedOffset {
+        offset, size_bytes, ..
+      } => {
+        self.summary.appended_tensor_refs += 1;
+        if self.appended_spans.insert((*offset, *size_bytes)) {
+          self.summary.appended_unique_buffers += 1;
+          self.summary.appended_bytes = self.summary.appended_bytes.saturating_add(*size_bytes);
+          self.summary.total_unique_weight_bytes = self
+            .summary
+            .total_unique_weight_bytes
+            .saturating_add(*size_bytes);
+        }
+      }
+      TensorStorage::ExternalBuffer {
+        group_index,
+        offset,
+        length,
+        ..
+      } => {
+        self.summary.external_tensor_refs += 1;
+        if self.external_spans.insert((*group_index, *offset, *length)) {
+          self.summary.external_unique_spans += 1;
+          self.summary.external_bytes = self.summary.external_bytes.saturating_add(*length);
+          self.summary.total_unique_weight_bytes = self
+            .summary
+            .total_unique_weight_bytes
+            .saturating_add(*length);
+        }
+      }
     }
-    TensorStorage::AppendedOffset { size_bytes, .. } => {
-      summary.appended_tensors += 1;
-      summary.appended_bytes = summary.appended_bytes.saturating_add(*size_bytes);
-      summary.total_weight_bytes = summary.total_weight_bytes.saturating_add(*size_bytes);
-    }
-    TensorStorage::ExternalBuffer { length, .. } => {
-      summary.external_tensors += 1;
-      summary.external_bytes = summary.external_bytes.saturating_add(*length);
-      summary.total_weight_bytes = summary.total_weight_bytes.saturating_add(*length);
-    }
+  }
+
+  fn into_summary(self) -> WeightSummary {
+    self.summary
   }
 }
 
@@ -1732,13 +1776,19 @@ mod tests {
     assert_eq!(dag.external_buffer_groups[0].name, "tflite_weights");
 
     // Verify weight summary across inline (16B) + v3c appended (1024B) + v3d external (8MiB).
-    assert_eq!(dag.weight_summary.inline_tensors, 1);
+    assert_eq!(dag.weight_summary.inline_unique_buffers, 1);
+    assert_eq!(dag.weight_summary.inline_tensor_refs, 1);
     assert_eq!(dag.weight_summary.inline_bytes, 16);
-    assert_eq!(dag.weight_summary.appended_tensors, 1);
+    assert_eq!(dag.weight_summary.appended_unique_buffers, 1);
+    assert_eq!(dag.weight_summary.appended_tensor_refs, 1);
     assert_eq!(dag.weight_summary.appended_bytes, 1024);
-    assert_eq!(dag.weight_summary.external_tensors, 1);
+    assert_eq!(dag.weight_summary.external_unique_spans, 1);
+    assert_eq!(dag.weight_summary.external_tensor_refs, 1);
     assert_eq!(dag.weight_summary.external_bytes, 8_388_608);
-    assert_eq!(dag.weight_summary.total_weight_bytes, 16 + 1024 + 8_388_608);
+    assert_eq!(
+      dag.weight_summary.total_unique_weight_bytes,
+      16 + 1024 + 8_388_608
+    );
 
     // Verify cross-subgraph call edge from STABLEHLO_COMPOSITE -> subgraph 1.
     assert_eq!(dag.subgraph_call_edges.len(), 1);
@@ -2025,5 +2075,134 @@ mod tests {
       dag.subgraph_call_edges[5].call_kind,
       SubgraphCallKind::CaseBranch
     );
+  }
+
+  #[test]
+  fn deduplicates_shared_inline_and_external_weight_spans_across_subgraphs() {
+    let mut fbb = FlatBufferBuilder::new();
+    let buf0 = tflite::Buffer::create(&mut fbb, &tflite::BufferArgs::default());
+    let inline_bytes = fbb.create_vector(&[7u8; 64]);
+    let buf1 = tflite::Buffer::create(
+      &mut fbb,
+      &tflite::BufferArgs {
+        data: Some(inline_bytes),
+        offset: 0,
+        size: 0,
+      },
+    );
+    let buffers = fbb.create_vector(&[buf0, buf1]);
+
+    let empty_g = fbb.create_string("");
+    let g0 = tflite::ExternalBufferGroup::create(
+      &mut fbb,
+      &tflite::ExternalBufferGroupArgs {
+        name: Some(empty_g),
+      },
+    );
+    let w_name = fbb.create_string("tflite_weights");
+    let g1 = tflite::ExternalBufferGroup::create(
+      &mut fbb,
+      &tflite::ExternalBufferGroupArgs { name: Some(w_name) },
+    );
+    let groups = fbb.create_vector(&[g0, g1]);
+
+    // Two distinct ExternalBuffer IDs pointing to the exact same physical span (1, 0, 4096)
+    // as LiteRT-LM emits for prefill/decode subgraphs sharing deduplicated external weights.
+    let eb1 = tflite::ExternalBuffer::create(
+      &mut fbb,
+      &tflite::ExternalBufferArgs {
+        id: 101,
+        group: 1,
+        offset: 0,
+        length: 4096,
+        packing: None,
+      },
+    );
+    let eb2 = tflite::ExternalBuffer::create(
+      &mut fbb,
+      &tflite::ExternalBufferArgs {
+        id: 102,
+        group: 1,
+        offset: 0,
+        length: 4096,
+        packing: None,
+      },
+    );
+    let ext_buffers = fbb.create_vector(&[eb1, eb2]);
+
+    let sg0_t0 = tflite::Tensor::create(
+      &mut fbb,
+      &tflite::TensorArgs {
+        buffer: 1,
+        ..Default::default()
+      },
+    );
+    let sg0_t1 = tflite::Tensor::create(
+      &mut fbb,
+      &tflite::TensorArgs {
+        external_buffer: 101,
+        ..Default::default()
+      },
+    );
+    let sg0_tensors = fbb.create_vector(&[sg0_t0, sg0_t1]);
+    let sg0 = tflite::SubGraph::create(
+      &mut fbb,
+      &tflite::SubGraphArgs {
+        tensors: Some(sg0_tensors),
+        ..Default::default()
+      },
+    );
+
+    let sg1_t0 = tflite::Tensor::create(
+      &mut fbb,
+      &tflite::TensorArgs {
+        buffer: 1,
+        ..Default::default()
+      },
+    );
+    let sg1_t1 = tflite::Tensor::create(
+      &mut fbb,
+      &tflite::TensorArgs {
+        external_buffer: 102,
+        ..Default::default()
+      },
+    );
+    let sg1_tensors = fbb.create_vector(&[sg1_t0, sg1_t1]);
+    let sg1 = tflite::SubGraph::create(
+      &mut fbb,
+      &tflite::SubGraphArgs {
+        tensors: Some(sg1_tensors),
+        ..Default::default()
+      },
+    );
+    let subgraphs = fbb.create_vector(&[sg0, sg1]);
+
+    let root = tflite::Model::create(
+      &mut fbb,
+      &tflite::ModelArgs {
+        version: 3,
+        subgraphs: Some(subgraphs),
+        buffers: Some(buffers),
+        external_buffer_groups: Some(groups),
+        external_buffers: Some(ext_buffers),
+        ..Default::default()
+      },
+    );
+    fbb.finish(root, Some("TFL3"));
+
+    let dag = parse_tflite_bytes(
+      fbb.finished_data(),
+      ModelContext::default(),
+      &ParseOptions::default(),
+    )
+    .expect("dedup test model");
+
+    assert_eq!(dag.weight_summary.inline_unique_buffers, 1);
+    assert_eq!(dag.weight_summary.inline_tensor_refs, 2);
+    assert_eq!(dag.weight_summary.inline_bytes, 64);
+    assert_eq!(dag.weight_summary.external_unique_spans, 1);
+    assert_eq!(dag.weight_summary.external_tensor_refs, 2);
+    assert_eq!(dag.weight_summary.external_bytes, 4096);
+    assert_eq!(dag.weight_summary.total_unique_weight_bytes, 4160);
   }
 }

@@ -3,10 +3,18 @@ use std::fmt::Write as _;
 
 use crate::container::Sha256CheckStatus;
 use crate::dag::{
-  ContainerDag, EdgeEndpoint, ModelDag, OperatorNode, SubgraphDag, TensorNode, TensorRole,
-  TensorStorage,
+  ContainerDag, EdgeEndpoint, ModelDag, OperatorNode, SubgraphCallKind, SubgraphDag, TensorNode,
+  TensorRole, TensorStorage,
 };
 use crate::error::ParseError;
+
+/// Options controlling terminal summary verbosity.
+#[derive(Debug, Clone, Default)]
+pub struct SummaryOptions {
+  /// When `true`, list every composite decomposition subgraph and every individual call edge
+  /// instead of grouping composite families.
+  pub show_all_subgraphs: bool,
+}
 
 /// Selects a target subgraph by index, subgraph name, or `SignatureDef` key.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,6 +38,11 @@ pub struct DotOptions {
 
 /// Formats a concise human-readable terminal summary of a `.litertlm` container and its DAGs.
 pub fn format_summary(dag: &ContainerDag) -> String {
+  format_summary_with_options(dag, &SummaryOptions::default())
+}
+
+/// Formats a terminal summary of a `.litertlm` container with configurable verbosity.
+pub fn format_summary_with_options(dag: &ContainerDag, options: &SummaryOptions) -> String {
   let mut out = String::new();
   let _ = writeln!(
     &mut out,
@@ -113,7 +126,7 @@ pub fn format_summary(dag: &ContainerDag) -> String {
 
   for model in &dag.models {
     let _ = writeln!(&mut out);
-    out.push_str(&format_model_summary(model));
+    out.push_str(&format_model_summary_with_options(model, options));
   }
 
   out
@@ -121,6 +134,11 @@ pub fn format_summary(dag: &ContainerDag) -> String {
 
 /// Formats a concise human-readable terminal summary of a single TFLite [`ModelDag`].
 pub fn format_model_summary(model: &ModelDag) -> String {
+  format_model_summary_with_options(model, &SummaryOptions::default())
+}
+
+/// Formats a terminal summary of a single TFLite [`ModelDag`] with configurable verbosity.
+pub fn format_model_summary_with_options(model: &ModelDag, options: &SummaryOptions) -> String {
   let mut out = String::new();
   let sec_label = model
     .section_index
@@ -139,23 +157,31 @@ pub fn format_model_summary(model: &ModelDag) -> String {
   let ws = &model.weight_summary;
   let _ = writeln!(
     &mut out,
-    "Weights: total {} (inline: {} tensors / {}, v3c appended: {} tensors / {}, v3d external: {} tensors / {})",
-    format_bytes(ws.total_weight_bytes),
-    ws.inline_tensors,
+    "Weights (deduplicated): total {} (inline: {} bufs / {} refs / {}, v3c appended: {} bufs / {} refs / {}, v3d external: {} spans / {} refs / {})",
+    format_bytes(ws.total_unique_weight_bytes),
+    ws.inline_unique_buffers,
+    ws.inline_tensor_refs,
     format_bytes(ws.inline_bytes),
-    ws.appended_tensors,
+    ws.appended_unique_buffers,
+    ws.appended_tensor_refs,
     format_bytes(ws.appended_bytes),
-    ws.external_tensors,
+    ws.external_unique_spans,
+    ws.external_tensor_refs,
     format_bytes(ws.external_bytes),
   );
 
-  if !model.external_buffer_groups.is_empty() {
-    let names: Vec<&str> = model
-      .external_buffer_groups
-      .iter()
-      .map(|g| g.name.as_str())
-      .collect();
-    let _ = writeln!(&mut out, "External Buffer Groups: {}", names.join(", "));
+  let non_empty_groups: Vec<String> = model
+    .external_buffer_groups
+    .iter()
+    .filter(|g| !g.name.is_empty())
+    .map(|g| format!("#{}: {}", g.index, g.name))
+    .collect();
+  if !non_empty_groups.is_empty() {
+    let _ = writeln!(
+      &mut out,
+      "External Buffer Groups: {}",
+      non_empty_groups.join(", ")
+    );
   }
 
   if !model.signatures.is_empty() {
@@ -172,13 +198,35 @@ pub fn format_model_summary(model: &ModelDag) -> String {
     }
   }
 
+  // Map composite decomposition subgraphs -> composite family name for concise grouping.
+  let mut comp_target_family: BTreeMap<usize, String> = BTreeMap::new();
+  for edge in &model.subgraph_call_edges {
+    if edge.call_kind == SubgraphCallKind::CompositeDecomposition
+      && let Some(name) = &edge.composite_name
+    {
+      comp_target_family
+        .entry(edge.target_subgraph)
+        .or_insert_with(|| name.clone());
+    }
+  }
+
+  let primary_subgraphs: Vec<&SubgraphDag> = if options.show_all_subgraphs {
+    model.subgraphs.iter().collect()
+  } else {
+    model
+      .subgraphs
+      .iter()
+      .filter(|sg| !sg.signature_keys.is_empty() || !comp_target_family.contains_key(&sg.index))
+      .collect()
+  };
+
   let _ = writeln!(&mut out, "Subgraphs ({}):", model.subgraphs.len());
   let _ = writeln!(
     &mut out,
     "  {:<4} {:<24} {:>7} {:>8} {:>6} {:>6} {:>7} {:>8}",
     "Idx", "Name", "Ops", "Tensors", "In", "Out", "States", "Edges"
   );
-  for sg in &model.subgraphs {
+  for sg in &primary_subgraphs {
     let state_count = sg
       .tensors
       .iter()
@@ -199,25 +247,83 @@ pub fn format_model_summary(model: &ModelDag) -> String {
     );
   }
 
-  if !model.subgraph_call_edges.is_empty() {
-    let mut grouped: BTreeMap<(usize, usize, String), usize> = BTreeMap::new();
-    for edge in &model.subgraph_call_edges {
-      let label = match &edge.composite_name {
-        Some(name) => format!("{:?} ({name})", edge.call_kind),
-        None => format!("{:?}", edge.call_kind),
-      };
-      *grouped
-        .entry((edge.caller_subgraph, edge.target_subgraph, label))
-        .or_insert(0) += 1;
+  if !options.show_all_subgraphs {
+    let folded_count = model
+      .subgraphs
+      .len()
+      .saturating_sub(primary_subgraphs.len());
+    if folded_count > 0 {
+      let mut families: BTreeMap<&str, (usize, usize, usize)> = BTreeMap::new();
+      for sg in &model.subgraphs {
+        if sg.signature_keys.is_empty()
+          && let Some(family) = comp_target_family.get(&sg.index)
+        {
+          let entry = families.entry(family.as_str()).or_insert((0, 0, 0));
+          entry.0 += 1;
+          entry.1 += sg.operators.len();
+          entry.2 += sg.tensors.len();
+        }
+      }
+      let _ = writeln!(
+        &mut out,
+        "Composite Decomposition Subgraphs ({folded_count} across {} families; use --all-subgraphs to list all):",
+        families.len(),
+      );
+      for (family, (count, total_ops, total_tensors)) in families {
+        let avg_ops = total_ops / count.max(1);
+        let avg_tensors = total_tensors / count.max(1);
+        let _ = writeln!(
+          &mut out,
+          "  {:<28} {:>4} subgraphs (~{avg_ops} ops, ~{avg_tensors} tensors each)",
+          family, count,
+        );
+      }
     }
-    let _ = writeln!(
-      &mut out,
-      "Subgraph Call Graph ({} total calls, {} distinct edges):",
-      model.subgraph_call_edges.len(),
-      grouped.len(),
-    );
-    for ((from, to, label), count) in grouped {
-      let _ = writeln!(&mut out, "  sg#{from} -> sg#{to} [{label}] x{count}");
+  }
+
+  if !model.subgraph_call_edges.is_empty() {
+    if options.show_all_subgraphs {
+      let mut grouped: BTreeMap<(usize, usize, String), usize> = BTreeMap::new();
+      for edge in &model.subgraph_call_edges {
+        let label = match &edge.composite_name {
+          Some(name) => format!("{:?} ({name})", edge.call_kind),
+          None => format!("{:?}", edge.call_kind),
+        };
+        *grouped
+          .entry((edge.caller_subgraph, edge.target_subgraph, label))
+          .or_insert(0) += 1;
+      }
+      let _ = writeln!(
+        &mut out,
+        "Subgraph Call Graph ({} total calls, {} distinct edges):",
+        model.subgraph_call_edges.len(),
+        grouped.len(),
+      );
+      for ((from, to, label), count) in grouped {
+        let _ = writeln!(&mut out, "  sg#{from} -> sg#{to} [{label}] x{count}");
+      }
+    } else {
+      let mut grouped: BTreeMap<(usize, String), usize> = BTreeMap::new();
+      for edge in &model.subgraph_call_edges {
+        let label = match &edge.composite_name {
+          Some(name) => format!("{:?} ({name})", edge.call_kind),
+          None => format!("{:?} -> sg#{}", edge.call_kind, edge.target_subgraph),
+        };
+        *grouped.entry((edge.caller_subgraph, label)).or_insert(0) += 1;
+      }
+      let _ = writeln!(
+        &mut out,
+        "Subgraph Call Graph ({} total calls, grouped by caller & target family):",
+        model.subgraph_call_edges.len(),
+      );
+      for ((from, label), count) in grouped {
+        let from_name = model
+          .subgraphs
+          .get(from)
+          .and_then(|sg| sg.name.as_deref())
+          .unwrap_or("<unnamed>");
+        let _ = writeln!(&mut out, "  sg#{from} ({from_name}) -> [{label}] x{count}");
+      }
     }
   }
 
@@ -1034,13 +1140,22 @@ mod tests {
       8
     );
 
-    // Summary check.
+    // Summary check (grouped default + verbose --all-subgraphs mode).
     let summary = format_summary(&dag);
     assert!(summary.contains("LiteRT-LM Container v1.9.0"));
     assert!(summary.contains("TFLiteWeights"));
     assert!(summary.contains("STABLEHLO_COMPOSITE:odml.sdpa"));
     assert!(summary.contains("CUSTOM:moe"));
-    assert!(summary.contains("sg#0 -> sg#1"));
+    assert!(summary.contains("sg#0 (decode) -> [CompositeDecomposition (odml.sdpa)] x1"));
+    assert!(summary.contains("Composite Decomposition Subgraphs"));
+
+    let verbose = format_summary_with_options(
+      &dag,
+      &SummaryOptions {
+        show_all_subgraphs: true,
+      },
+    );
+    assert!(verbose.contains("sg#0 -> sg#1"));
 
     // DOT folded view (resolving by SignatureDef key!).
     let model = &dag.models[0];
