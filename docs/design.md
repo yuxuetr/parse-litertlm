@@ -1,0 +1,106 @@
+# `parse-litertlm` v0.1 Design Specification
+
+## 1. Objective & Scope
+
+`parse-litertlm` is a pure-Rust library and CLI tool for zero-copy binary inspection and **complete 3-layer hierarchical DAG extraction** from `.litertlm` model containers (including modern LiteRT-LM models such as Gemma 3n/4 and Qwen3.5/4-35B-A3B MoE + Gated DeltaNet hybrids).
+
+### In Scope (v0.1)
+- Pure-Rust, zero Python / zero C++ runtime dependency parser.
+- Outer `.litertlm` container parsing (exact 32-byte prefix + `LiteRTLMMetaData` FlatBuffers + `SectionObject` directory + optional SHA-256 verification).
+- Inner `.tflite` zero-copy DAG extraction across all `TFLiteModel` sections:
+  - `SignatureDef` entry points and named tensor ports.
+  - Full `SubGraph` tensor/operator dataflow graphs (handling optional `-1` input slots, `intermediates`, dynamic `shape_signature`, `INT4`/`INT2`, `BlockwiseQuantization`).
+  - Dual-track `OperatorCode` resolution (`builtin_code` vs `deprecated_builtin_code`) and dual-track options (`builtin_options` + `builtin_options_2`).
+  - Hierarchical cross-subgraph call graph: `STABLEHLO_COMPOSITE` (`decomposition_subgraph_index`), `CALL_ONCE`, `IF`, `WHILE` / `STABLEHLO_WHILE`, `STABLEHLO_CUSTOM_CALL`, `STABLEHLO_REDUCE` / `REDUCE_WINDOW` / `SCATTER`.
+  - FlexBuffers decoding for `Operator.custom_options` (e.g. `gated_delta_update`, `moe`) and `StableHLOCompositeOptions.composite_attributes`, with graceful raw-hex fallback for non-FlexBuffers binary payloads (e.g. NPU AOT dispatch blobs).
+  - Full weight storage classification: inline `Buffer.data`, v3c appended `Buffer.offset`/`size`, and v3d `ExternalBuffer` -> `ExternalBufferGroup` / `TFLiteWeights` sections (never paging multi-GB external weight data into heap).
+- Exporters & CLI:
+  - `inspect`: concise human-readable terminal summary (sections, metadata, per-model signatures, subgraphs, call graph, op histogram, weight layout).
+  - `dag`: lossless JSON serialization of the complete 3-layer `ContainerDag` IR.
+  - `dot`: Graphviz `.dot` exporter with subgraph selection, composite folding/expansion, constant weight folding/expansion, and operator range slicing (`start..end`).
+
+### Out of Scope (v0.1)
+- Container writing / repacking / `LlmMetadataProto` patching (deferred to v0.2).
+- TFLite graph surgery / FlatBuffers `--gen-object-api` round-tripping.
+- Interactive TUI (`ratatui`) and C ABI / inference runtime FFI.
+
+---
+
+## 2. Upstream Binary Specification
+
+### 2.1 Outer `.litertlm` Container
+Verified against `google-ai-edge/LiteRT-LM` (`schema/core/litertlm_header.h`, `schema/core/litertlm_read.cc`, `schema/core/litertlm_header_schema.fbs`):
+
+| Byte Range | Type | Description |
+| :--- | :--- | :--- |
+| `[0, 8)` | `[u8; 8]` | Magic bytes: `"LITERTLM"` (`4c 49 54 45 52 54 4c 4d`) |
+| `[8, 12)` | `u32` LE | `major` format version (currently `1`) |
+| `[12, 16)` | `u32` LE | `minor` format version (currently up to `9`) |
+| `[16, 20)` | `u32` LE | `patch` format version |
+| `[20, 24)` | `[u8; 4]` | Reserved padding (4 bytes) |
+| `[24, 32)` | `u64` LE | `header_end_offset` (`>= 32`, `<= file_len`) |
+| `[32, header_end_offset)` | FlatBuffers | Root table `litert.lm.schema.LiteRTLMMetaData` |
+| `[begin_offset, end_offset)` | Raw bytes | Each section in `section_metadata.objects` (16 KiB aligned boundaries) |
+
+- `SectionObject.items` holds `KeyValuePair` entries such as `model_type` (e.g. `tf_lite_prefill_decode`, `tf_lite_vision_encoder`), `backend_constraint`, and `sha256` (64 lowercase hex chars over `[begin_offset, end_offset)`; 64 `'0'` chars means placeholder/unset).
+- Unknown `AnySectionDataType` values are preserved as `Unknown(u8)` for forward compatibility with Nightly schemas.
+
+### 2.2 Inner `.tflite` FlatBuffers
+Verified against `google-ai-edge/LiteRT` (`tflite/converter/schema/schema.fbs`, v3c / v3d):
+- File identifier `"TFL3"` at bytes `[4, 8)` of the `TFLiteModel` section slice.
+- `OperatorCode` resolution: if `builtin_code != BuiltinOperator::ADD` (0) or `deprecated_builtin_code == 127` (`PLACEHOLDER_FOR_GREATER_OP_CODES`), use `builtin_code`; otherwise fall back to `deprecated_builtin_code`.
+- `Tensor` storage resolution priority:
+  1. `tensor.external_buffer() != 0` -> lookup `ExternalBuffer` by `id` in `model.external_buffers()` and resolve group name from `model.external_buffer_groups()`.
+  2. `buffer.offset() > 0 && buffer.size() > 0` -> v3c appended weight slice within the `.tflite` section (`offset + size` checked against overflow).
+  3. `buffer.data()` present and non-empty -> inline constant bytes inside the FlatBuffer.
+  4. Otherwise -> dynamic activation / state tensor (`TensorStorage::None`).
+
+---
+
+## 3. Module Architecture
+
+```text
+src/
+├── lib.rs            # Public crate API & high-level entrypoints
+├── main.rs           # `parse-litertlm` CLI (`inspect`, `dag`, `dot`)
+├── error.rs          # `ParseError` (thiserror, zero unwrap in prod code)
+├── schema/           # Checked-in `flatc --rust` bindings (no build-time flatc dep)
+│   ├── mod.rs
+│   ├── litertlm_header_schema_generated.rs
+│   └── tflite_schema_generated.rs
+├── container.rs      # `.litertlm` 32B prefix + FlatBuffers header + mmap wrapper
+├── dag.rs            # Lossless 3-layer DAG IR types (serde Serialize)
+├── tflite.rs         # Zero-copy TFLite -> ModelDag parser + FlexBuffers decoder
+└── export.rs         # Terminal summary formatter + Graphviz `.dot` exporter
+schemas/
+├── litertlm_header_schema.fbs
+└── tflite_schema.fbs
+scripts/
+└── gen_schemas.sh    # Reproducible schema regeneration script
+```
+
+### Core Library API
+- `parse_litertlm_file(path: impl AsRef<Path>, options: &ParseOptions) -> Result<ContainerDag, ParseError>`
+- `parse_litertlm_bytes(bytes: &[u8], options: &ParseOptions) -> Result<ContainerDag, ParseError>`
+- `parse_tflite_bytes(bytes: &[u8], options: &ParseOptions) -> Result<ModelDag, ParseError>`
+- `export::format_summary(dag: &ContainerDag) -> String`
+- `export::to_dot(model: &ModelDag, options: &DotOptions) -> Result<String, ParseError>`
+
+---
+
+## 4. Verification & Testing Strategy
+
+- **Unit & Integration Tests (synthetic binary fixtures)**:
+  - Programmatically construct genuine FlatBuffers binary `.litertlm` files using `flatbuffers::FlatBufferBuilder` and `flexbuffers::Builder`, covering:
+    - Exact 32-byte header prefix, system metadata (multiple `VData` types), multi-section layout (`LlmMetadataProto`, multiple `TFLiteModel` sections, `TFLiteWeights` section, unknown future section type), and SHA-256 verification (valid, placeholder, mismatch).
+    - TFLite v3d `ExternalBuffer` + `ExternalBufferGroup`, v3c appended `Buffer.offset`/`size`, and inline `Buffer.data`.
+    - `STABLEHLO_COMPOSITE` (`builtin_options_2`) with `decomposition_subgraph_index` and FlexBuffers `composite_attributes`.
+    - `CUSTOM` ops (e.g. `gated_delta_update`, `moe`) with both valid FlexBuffers `custom_options` and raw non-FlexBuffers binary payloads.
+    - Control flow subgraph calls (`IF`, `WHILE`, `CALL_ONCE`) and optional `-1` inputs.
+    - Adversarial / malformed inputs: truncated header, bad magic, unsupported major version, `header_end_offset < 32`, `begin_offset > end_offset`, `u64` overflow in `offset + size`, invalid FlatBuffers verifier failure.
+- **Quality Gates**:
+  - `cargo fmt -- --check`
+  - `cargo clippy --all-targets --all-features --tests --benches -- -D warnings`
+  - `cargo nextest run --all-features`
+  - `typos`
+  - `cargo deny check`
