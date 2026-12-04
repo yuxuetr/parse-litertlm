@@ -6,11 +6,12 @@ Designed to inspect modern LiteRT-LM bundles including multi-section multimodal 
 
 ## Features
 
-- **Exact `.litertlm` container parser** (`src/container.rs`):
+- **Exact `.litertlm` container & metadata parser** (`src/container.rs`, `src/proto.rs`):
   - Validates the 32-byte prefix (`LITERTLM` magic, SemVer `major.minor.patch`, 4-byte padding, `header_end_offset`), FlatBuffers `LiteRTLMMetaData`, all `AnySectionDataType` variants (including `TFLiteWeights` and forward-compatible `Unknown(u8)`), typed `VData` key-value attributes, and optional SHA-256 verification.
+  - Pure-Rust protobuf decoding (via `prost`, no `protoc` required) for `LlmMetadataProto` (model type, context length, stop/start tokens, sampler params, thinking channels, Jinja chat template) and `ExecutorMetadataProto` (authoritative `state_buffers` including KV Cache and `TYPE_LINEAR_ATTENTION` states, attention mask settings, and NPU flags).
 - **Complete 3-layer hierarchical DAG IR** (`src/dag.rs`, `src/tflite.rs`):
-  - **Container layer**: sections directory, `TFLiteModel` sections, and `TFLiteWeights` references.
-  - **Model layer**: `SignatureDef` ports, `ExternalBufferGroup`s, operator histogram, weight breakdown (inline vs v3c appended `Buffer.offset`/`size` vs v3d `ExternalBuffer`), and explicit cross-subgraph call graph (`STABLEHLO_COMPOSITE`, `CALL_ONCE`, `IF`, `WHILE` / `STABLEHLO_WHILE`, `STABLEHLO_CUSTOM_CALL`, `STABLEHLO_REDUCE` / `REDUCE_WINDOW` / `SCATTER` / `SORT` / `CASE`).
+  - **Container layer**: sections directory, `TFLiteModel` sections, `TFLiteWeights` references, decoded `LlmMetadata` and `ExecutorMetadata`.
+  - **Model layer**: `SignatureDef` ports, authoritative cross-step `state_feedback_edges` (`prefill` -> `decode` -> next `decode`), `ExternalBufferGroup`s, operator histogram, physically deduplicated weight breakdown (inline vs v3c appended `Buffer.offset`/`size` vs v3d `ExternalBuffer`), and explicit cross-subgraph call graph (`STABLEHLO_COMPOSITE`, `CALL_ONCE`, `IF`, `WHILE` / `STABLEHLO_WHILE`, `STABLEHLO_CUSTOM_CALL`, `STABLEHLO_REDUCE` / `REDUCE_WINDOW` / `SCATTER` / `SORT` / `CASE`).
   - **Subgraph layer**: tensors (roles including `State` for KV Cache / Gated DeltaNet recurrent & conv states, dynamic `shape_signature`, `INT4` / `INT2` / `FP8`, `BlockwiseQuantization` / `MultiAxisQuantization`), operators (dual-track `OperatorCode`, `BuiltinOptions` + `BuiltinOptions2`, FlexBuffers decoding for `CUSTOM` and `StableHLOComposite` attributes with raw-hex fallback), and explicit directed dataflow edges.
 - **Exporters & CLI** (`src/export.rs`, `src/main.rs`):
   - `inspect`: human-readable terminal summary.
@@ -28,6 +29,9 @@ cargo run --release -- inspect model.litertlm
 
 # List every composite decomposition subgraph instead of grouping by family
 cargo run --release -- inspect model.litertlm --all-subgraphs
+
+# Also print the full Jinja prompt template from LlmMetadataProto
+cargo run --release -- inspect model.litertlm --show-template
 
 # Optional: verify SHA-256 digests recorded in section attributes
 cargo run --release -- inspect model.litertlm --verify-sha256

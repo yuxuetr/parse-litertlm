@@ -62,6 +62,13 @@ pub enum ParseError {
     size: u64,
   },
 
+  #[error("invalid {proto_type} protobuf in section {section_index}: {message}")]
+  InvalidMetadataProto {
+    section_index: usize,
+    proto_type: &'static str,
+    message: String,
+  },
+
   #[error("model selector error: {0}")]
   Selection(String),
 }

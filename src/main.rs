@@ -36,6 +36,9 @@ enum Command {
     /// List every composite decomposition subgraph and every individual call edge.
     #[arg(long)]
     all_subgraphs: bool,
+    /// Print the full Jinja chat template from LlmMetadataProto.
+    #[arg(long)]
+    show_template: bool,
   },
 
   /// Export the complete lossless 3-layer hierarchical DAG as JSON.
@@ -102,6 +105,7 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
       section,
       verify_sha256,
       all_subgraphs,
+      show_template,
     } => {
       let opts = ParseOptions {
         include_quant_arrays: false,
@@ -110,6 +114,7 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
       };
       let summary_opts = SummaryOptions {
         show_all_subgraphs: all_subgraphs,
+        show_template,
       };
       if detect_standalone_tflite(&file)? {
         let model = parse_tflite_file(&file, &opts).map_err(|e| e.to_string())?;

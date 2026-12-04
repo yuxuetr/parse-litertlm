@@ -14,6 +14,8 @@ pub struct SummaryOptions {
   /// When `true`, list every composite decomposition subgraph and every individual call edge
   /// instead of grouping composite families.
   pub show_all_subgraphs: bool,
+  /// When `true`, print the full `jinja_prompt_template` from `LlmMetadataProto`.
+  pub show_template: bool,
 }
 
 /// Selects a target subgraph by index, subgraph name, or `SignatureDef` key.
@@ -124,6 +126,160 @@ pub fn format_summary_with_options(dag: &ContainerDag, options: &SummaryOptions)
     }
   }
 
+  if let Some(llm) = &dag.llm_metadata {
+    let _ = writeln!(&mut out, "\nLLM Metadata (Section #{}):", llm.section_index);
+    if let Some(mt) = &llm.model_type {
+      let _ = writeln!(&mut out, "  model_type: {mt}");
+    }
+    if let Some(max_tok) = llm.max_num_tokens {
+      let _ = writeln!(&mut out, "  max_num_tokens: {max_tok}");
+    }
+    if let Some(start) = &llm.start_token {
+      let _ = writeln!(&mut out, "  start_token: {start}");
+    }
+    if !llm.stop_tokens.is_empty() {
+      let stops: Vec<String> = llm.stop_tokens.iter().map(ToString::to_string).collect();
+      let _ = writeln!(&mut out, "  stop_tokens: [{}]", stops.join(", "));
+    }
+    if let Some(pad) = &llm.pad_token {
+      let _ = writeln!(&mut out, "  pad_token: {pad}");
+    }
+    if let Some(sp) = &llm.sampler_params {
+      let _ = writeln!(
+        &mut out,
+        "  sampler_params: type={}, k={}, p={}, temperature={}, backend={}",
+        sp.sampler_type, sp.k, sp.p, sp.temperature, sp.backend,
+      );
+    }
+    if !llm.channels.is_empty() {
+      let chans: Vec<String> = llm
+        .channels
+        .iter()
+        .map(|c| format!("{} ({:?} .. {:?})", c.channel_name, c.start, c.end))
+        .collect();
+      let _ = writeln!(&mut out, "  channels: {}", chans.join(", "));
+    }
+    if let Some(v) = llm.supports_thinking {
+      let _ = writeln!(&mut out, "  supports_thinking: {v}");
+    }
+    if let Some(v) = llm.supports_function_calling {
+      let _ = writeln!(&mut out, "  supports_function_calling: {v}");
+    }
+    if let Some(ver) = &llm.min_runtime_version {
+      let _ = writeln!(&mut out, "  min_runtime_version: {ver}");
+    }
+    if let Some(tc) = &llm.tool_call_config {
+      let _ = writeln!(
+        &mut out,
+        "  tool_call_config: fence={:?}..{:?}, syntax={}",
+        tc.fence_start.as_deref().unwrap_or(""),
+        tc.fence_end.as_deref().unwrap_or(""),
+        tc.syntax_kind.as_deref().unwrap_or("none"),
+      );
+    }
+    if let Some(tpl) = &llm.jinja_prompt_template {
+      let lines = tpl.lines().count();
+      if options.show_template {
+        let _ = writeln!(
+          &mut out,
+          "  jinja_prompt_template ({} bytes, {lines} lines):",
+          tpl.len()
+        );
+        for line in tpl.lines() {
+          let _ = writeln!(&mut out, "    {line}");
+        }
+      } else {
+        let _ = writeln!(
+          &mut out,
+          "  jinja_prompt_template: {} bytes, {lines} lines (use --show-template to print)",
+          tpl.len(),
+        );
+      }
+    }
+  }
+
+  if let Some(exec_meta) = &dag.executor_metadata {
+    let _ = writeln!(
+      &mut out,
+      "\nExecutor Metadata (Section #{}):",
+      exec_meta.section_index
+    );
+    if let Some(llm_exec) = &exec_meta.llm_executor {
+      if let Some(max_hist) = llm_exec.max_history_size {
+        let _ = writeln!(&mut out, "  max_history_size: {max_hist}");
+      }
+      if let Some(ams) = &llm_exec.attention_mask_settings {
+        let _ = writeln!(
+          &mut out,
+          "  attention_mask: type={}, local={}, sliding_window={}",
+          ams.attention_mask_type.as_deref().unwrap_or("-"),
+          ams.local_attention_mask_type.as_deref().unwrap_or("-"),
+          ams
+            .sliding_window_size
+            .map_or_else(|| "-".to_owned(), |v| v.to_string()),
+        );
+      }
+      if !llm_exec.state_buffers.is_empty() {
+        #[derive(PartialEq, Eq, PartialOrd, Ord)]
+        struct StateGroupKey {
+          state_type: String,
+          sequence_axis: Option<i32>,
+          min_len: Option<i32>,
+          max_len: Option<i32>,
+        }
+        let mut grouped: BTreeMap<StateGroupKey, usize> = BTreeMap::new();
+        for sb in &llm_exec.state_buffers {
+          *grouped
+            .entry(StateGroupKey {
+              state_type: sb.state_type.to_string(),
+              sequence_axis: sb.sequence_axis,
+              min_len: sb.minimum_sequence_length,
+              max_len: sb.maximum_sequence_length,
+            })
+            .or_insert(0) += 1;
+        }
+        let _ = writeln!(
+          &mut out,
+          "  state_buffers ({} total):",
+          llm_exec.state_buffers.len()
+        );
+        for (key, count) in grouped {
+          let mut details = Vec::new();
+          if let Some(a) = key.sequence_axis {
+            details.push(format!("seq_axis={a}"));
+          }
+          if let Some(lo) = key.min_len {
+            details.push(format!("min_len={lo}"));
+          }
+          if let Some(hi) = key.max_len {
+            details.push(format!("max_len={hi}"));
+          }
+          if details.is_empty() {
+            let _ = writeln!(&mut out, "    {:<26} x{count}", key.state_type);
+          } else {
+            let _ = writeln!(
+              &mut out,
+              "    {:<26} x{count:<4} ({})",
+              key.state_type,
+              details.join(", ")
+            );
+          }
+        }
+      }
+    }
+    if let Some(npu) = &exec_meta.llm_npu_executor {
+      let _ = writeln!(
+        &mut out,
+        "  npu_executor: neon_greedy={:?}, hw_masking={:?}, hw_cache_update={:?}, hw_ple={:?}, non_greedy={:?}",
+        npu.enable_neon_for_npu_greedy_sampling,
+        npu.use_hw_masking_for_npu,
+        npu.use_hw_cache_update_for_npu,
+        npu.use_hw_ple_for_npu,
+        npu.enable_npu_non_greedy_sampling,
+      );
+    }
+  }
+
   for model in &dag.models {
     let _ = writeln!(&mut out);
     out.push_str(&format_model_summary_with_options(model, options));
@@ -196,6 +352,33 @@ pub fn format_model_summary_with_options(model: &ModelDag, options: &SummaryOpti
         sig.outputs.len(),
       );
     }
+  }
+
+  if !model.state_feedback_edges.is_empty() {
+    let mut by_type: BTreeMap<String, usize> = BTreeMap::new();
+    let mut prefill_sigs: BTreeSet<&str> = BTreeSet::new();
+    let mut decode_sigs: BTreeSet<&str> = BTreeSet::new();
+    for edge in &model.state_feedback_edges {
+      *by_type.entry(edge.state_type.to_string()).or_insert(0) += 1;
+      for b in &edge.prefill_bindings {
+        prefill_sigs.insert(b.signature_key.as_str());
+      }
+      for b in &edge.decode_bindings {
+        decode_sigs.insert(b.signature_key.as_str());
+      }
+    }
+    let parts: Vec<String> = by_type
+      .into_iter()
+      .map(|(ty, n)| format!("{ty} x{n}"))
+      .collect();
+    let _ = writeln!(
+      &mut out,
+      "State Feedback Loops: {} bound ({}) | prefill=[{}] -> decode=[{}]",
+      model.state_feedback_edges.len(),
+      parts.join(", "),
+      prefill_sigs.into_iter().collect::<Vec<_>>().join(", "),
+      decode_sigs.into_iter().collect::<Vec<_>>().join(", "),
+    );
   }
 
   // Map composite decomposition subgraphs -> composite family name for concise grouping.
@@ -1153,6 +1336,7 @@ mod tests {
       &dag,
       &SummaryOptions {
         show_all_subgraphs: true,
+        show_template: false,
       },
     );
     assert!(verbose.contains("sg#0 -> sg#1"));

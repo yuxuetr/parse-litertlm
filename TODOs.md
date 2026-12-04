@@ -9,3 +9,4 @@
 - [x] **Task 5** *(DONE)*: Implement 3-layer DAG IR (`dag.rs`) and zero-copy TFLite hierarchical DAG parser (`tflite.rs`) with FlexBuffers decoding, composite/control-flow call graphs, and v3c/v3d weight storage tests
 - [x] **Task 6** *(DONE)*: Implement terminal summary + Graphviz `.dot` exporters (`export.rs`), library facade (`lib.rs`), and CLI binary (`main.rs`) with end-to-end tests
 - [x] **Task 7** *(DONE)*: Run full quality gates (`fmt`, `clippy`, `nextest`, `typos`, `deny`) and update `README.md`
+- [x] **Task 8** *(DONE)*: Add pure-Rust `ExecutorMetadataProto` & `LlmMetadataProto` decoders (`proto.rs`), authoritative state buffer binding (`state_feedback_edges`), and verify against `litert-lm-peek` on `Qwen3-0.6B`

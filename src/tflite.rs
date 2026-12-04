@@ -7,10 +7,11 @@ use serde_json::{Map, Number, Value, json};
 use crate::dag::{
   CompositeInfo, DataflowEdge, DecodedCustomOptions, EdgeEndpoint, ExternalBufferGroupInfo,
   ModelDag, OperatorNode, ParseOptions, QuantizationDetailsInfo, QuantizationInfo, SignatureInfo,
-  SignaturePort, SubgraphCallEdge, SubgraphCallKind, SubgraphDag, SubgraphRef, TensorNode,
-  TensorRole, TensorStorage, WeightSummary,
+  SignaturePort, StateFeedbackEdge, StateSignatureBinding, SubgraphCallEdge, SubgraphCallKind,
+  SubgraphDag, SubgraphRef, TensorNode, TensorRole, TensorStorage, WeightSummary,
 };
 use crate::error::ParseError;
+use crate::proto::{StateBufferSpec, StateBufferType};
 use crate::schema::tflite;
 
 const FLEXBUFFER_MAX_DEPTH: usize = 32;
@@ -22,6 +23,8 @@ pub struct ModelContext {
   pub section_index: Option<usize>,
   pub model_type: Option<String>,
   pub backend_constraint: Option<String>,
+  /// Optional authoritative state buffer declarations from `ExecutorMetadataProto`.
+  pub state_buffers: Vec<StateBufferSpec>,
 }
 
 /// Zero-copy parses a `.tflite` byte slice into a complete hierarchical [`ModelDag`].
@@ -50,6 +53,8 @@ pub fn parse_tflite_bytes(
   let external_buffer_groups = parse_external_buffer_groups(&model);
   let external_buffers = build_external_buffer_map(&model, &external_buffer_groups);
   let signatures = parse_signatures(&model);
+  let authoritative_state_ports = build_authoritative_state_map(&context.state_buffers);
+  let state_feedback_edges = build_state_feedback_edges(&context.state_buffers, &signatures);
 
   let mut signature_keys_by_subgraph: HashMap<usize, Vec<String>> = HashMap::new();
   let mut signature_aliases_by_subgraph: HashMap<usize, HashMap<usize, Vec<String>>> =
@@ -93,6 +98,7 @@ pub fn parse_tflite_bytes(
         &external_buffers,
         sig_keys,
         alias_map,
+        &authoritative_state_ports,
         options,
         &mut operator_histogram,
         &mut weight_tracker,
@@ -117,6 +123,7 @@ pub fn parse_tflite_bytes(
     external_buffer_groups,
     operator_histogram,
     weight_summary,
+    state_feedback_edges,
     subgraph_call_edges,
     subgraphs,
   })
@@ -216,6 +223,7 @@ fn parse_subgraph<'a>(
   external_buffers: &HashMap<u32, ExternalBufferRecord>,
   signature_keys: Vec<String>,
   signature_aliases: Option<&HashMap<usize, Vec<String>>>,
+  authoritative_state_ports: &HashMap<&str, StateBufferType>,
   options: &ParseOptions,
   operator_histogram: &mut BTreeMap<String, usize>,
   weight_tracker: &mut WeightTracker,
@@ -296,7 +304,7 @@ fn parse_subgraph<'a>(
       let name = raw_t.name().filter(|s| !s.is_empty()).map(str::to_owned);
       let aliases = signature_aliases.and_then(|m| m.get(&t_idx));
 
-      let role = classify_tensor_role(
+      let (role, state_type) = classify_tensor_role(
         &storage,
         is_variable,
         mutated_tensors.contains(&t_idx),
@@ -304,6 +312,7 @@ fn parse_subgraph<'a>(
         is_graph_output,
         name.as_deref(),
         aliases,
+        authoritative_state_ports,
       );
 
       let shape = raw_t.shape().map_or_else(Vec::new, |v| v.iter().collect());
@@ -332,6 +341,7 @@ fn parse_subgraph<'a>(
         is_graph_input,
         is_graph_output,
         role,
+        state_type,
         storage,
         quantization,
         producer_op,
@@ -537,6 +547,99 @@ impl WeightTracker {
   }
 }
 
+fn build_authoritative_state_map(
+  state_buffers: &[StateBufferSpec],
+) -> HashMap<&str, StateBufferType> {
+  let mut map = HashMap::new();
+  for sb in state_buffers {
+    for port in [
+      sb.prefill_input_name.as_str(),
+      sb.prefill_output_name.as_str(),
+      sb.decode_input_name.as_str(),
+      sb.decode_output_name.as_str(),
+    ] {
+      if !port.is_empty() {
+        map.insert(port, sb.state_type);
+      }
+    }
+  }
+  map
+}
+
+fn build_state_feedback_edges(
+  state_buffers: &[StateBufferSpec],
+  signatures: &[SignatureInfo],
+) -> Vec<StateFeedbackEdge> {
+  if state_buffers.is_empty() || signatures.is_empty() {
+    return Vec::new();
+  }
+
+  let mut edges = Vec::new();
+  for sb in state_buffers {
+    let mut prefill_bindings = Vec::new();
+    let mut decode_bindings = Vec::new();
+
+    for sig in signatures {
+      let key_lower = sig.signature_key.to_ascii_lowercase();
+      if key_lower.starts_with("prefill") {
+        let input_tensor = find_port_tensor(&sig.inputs, &sb.prefill_input_name);
+        let output_tensor = find_port_tensor(&sig.outputs, &sb.prefill_output_name);
+        if input_tensor.is_some() || output_tensor.is_some() {
+          prefill_bindings.push(StateSignatureBinding {
+            signature_key: sig.signature_key.clone(),
+            subgraph_index: sig.subgraph_index,
+            input_tensor,
+            output_tensor,
+          });
+        }
+      } else if key_lower.starts_with("decode") {
+        let input_tensor = find_port_tensor(&sig.inputs, &sb.decode_input_name);
+        let output_tensor = find_port_tensor(&sig.outputs, &sb.decode_output_name);
+        if input_tensor.is_some() || output_tensor.is_some() {
+          decode_bindings.push(StateSignatureBinding {
+            signature_key: sig.signature_key.clone(),
+            subgraph_index: sig.subgraph_index,
+            input_tensor,
+            output_tensor,
+          });
+        }
+      }
+    }
+
+    if !prefill_bindings.is_empty() || !decode_bindings.is_empty() {
+      let canonical_name = if !sb.decode_input_name.is_empty() {
+        sb.decode_input_name.clone()
+      } else if !sb.prefill_input_name.is_empty() {
+        sb.prefill_input_name.clone()
+      } else {
+        sb.decode_output_name.clone()
+      };
+      edges.push(StateFeedbackEdge {
+        name: canonical_name,
+        state_type: sb.state_type,
+        sequence_axis: sb.sequence_axis,
+        minimum_sequence_length: sb.minimum_sequence_length,
+        maximum_sequence_length: sb.maximum_sequence_length,
+        prefill_bindings,
+        decode_bindings,
+      });
+    }
+  }
+
+  edges
+}
+
+fn find_port_tensor(ports: &[SignaturePort], port_name: &str) -> Option<usize> {
+  if port_name.is_empty() {
+    return None;
+  }
+  ports
+    .iter()
+    .find(|p| p.name == port_name)
+    .map(|p| p.tensor_index)
+}
+
+#[allow(clippy::too_many_arguments)]
 fn classify_tensor_role(
   storage: &TensorStorage,
   is_variable: bool,
@@ -545,19 +648,33 @@ fn classify_tensor_role(
   is_graph_output: bool,
   name: Option<&str>,
   aliases: Option<&Vec<String>>,
-) -> TensorRole {
+  authoritative_state_ports: &HashMap<&str, StateBufferType>,
+) -> (TensorRole, Option<StateBufferType>) {
   if storage.is_constant() {
-    return TensorRole::Constant;
+    return (TensorRole::Constant, None);
+  }
+  if let Some(alias_list) = aliases {
+    for alias in alias_list {
+      if let Some(&state_ty) = authoritative_state_ports.get(alias.as_str()) {
+        return (TensorRole::State, Some(state_ty));
+      }
+    }
+  }
+  if let Some(tensor_name) = name
+    && let Some(&state_ty) = authoritative_state_ports.get(tensor_name)
+  {
+    return (TensorRole::State, Some(state_ty));
   }
   if is_variable || is_mutated || looks_like_state_tensor(name, aliases) {
-    return TensorRole::State;
+    return (TensorRole::State, None);
   }
-  match (is_graph_input, is_graph_output) {
+  let role = match (is_graph_input, is_graph_output) {
     (true, true) => TensorRole::GraphIo,
     (true, false) => TensorRole::GraphInput,
     (false, true) => TensorRole::GraphOutput,
     (false, false) => TensorRole::Activation,
-  }
+  };
+  (role, None)
 }
 
 fn looks_like_state_tensor(name: Option<&str>, aliases: Option<&Vec<String>>) -> bool {
@@ -1764,10 +1881,37 @@ mod tests {
         section_index: Some(0),
         model_type: Some("tf_lite_prefill_decode".to_owned()),
         backend_constraint: Some("gpu".to_owned()),
+        state_buffers: vec![StateBufferSpec {
+          prefill_input_name: "kv_cache_k_0".to_owned(),
+          prefill_output_name: "kv_cache_k_0".to_owned(),
+          decode_input_name: "kv_cache_k_0".to_owned(),
+          decode_output_name: "kv_cache_k_0".to_owned(),
+          policy: "POLICY_DEFAULT".to_owned(),
+          state_type: StateBufferType::GlobalKeyCache,
+          sequence_axis: Some(2),
+          minimum_sequence_length: None,
+          maximum_sequence_length: Some(2048),
+        }],
       },
       &ParseOptions::default(),
     )
     .expect("synthetic tflite should parse");
+
+    assert_eq!(dag.state_feedback_edges.len(), 1);
+    assert_eq!(dag.state_feedback_edges[0].name, "kv_cache_k_0");
+    assert_eq!(
+      dag.state_feedback_edges[0].state_type,
+      StateBufferType::GlobalKeyCache
+    );
+    assert_eq!(dag.state_feedback_edges[0].decode_bindings.len(), 1);
+    assert_eq!(
+      dag.state_feedback_edges[0].decode_bindings[0].input_tensor,
+      Some(1)
+    );
+    assert_eq!(
+      dag.subgraphs[0].tensors[1].state_type,
+      Some(StateBufferType::GlobalKeyCache)
+    );
 
     assert_eq!(dag.tflite_version, 3);
     assert_eq!(dag.signatures.len(), 1);

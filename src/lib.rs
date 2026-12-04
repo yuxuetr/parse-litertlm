@@ -2,6 +2,7 @@ pub mod container;
 pub mod dag;
 pub mod error;
 pub mod export;
+pub mod proto;
 pub(crate) mod schema;
 pub mod tflite;
 
@@ -17,11 +18,17 @@ pub use crate::container::{
 pub use crate::dag::{
   CompositeInfo, ContainerDag, DataflowEdge, DecodedCustomOptions, EdgeEndpoint,
   ExternalBufferGroupInfo, ModelDag, OperatorNode, ParseOptions, QuantizationDetailsInfo,
-  QuantizationInfo, SignatureInfo, SignaturePort, SubgraphCallEdge, SubgraphCallKind, SubgraphDag,
-  SubgraphRef, TensorNode, TensorRole, TensorStorage, WeightSectionRef, WeightSummary,
+  QuantizationInfo, SignatureInfo, SignaturePort, StateFeedbackEdge, StateSignatureBinding,
+  SubgraphCallEdge, SubgraphCallKind, SubgraphDag, SubgraphRef, TensorNode, TensorRole,
+  TensorStorage, WeightSectionRef, WeightSummary,
 };
 pub use crate::error::ParseError;
 pub use crate::export::{DotOptions, SubgraphSelector, SummaryOptions};
+pub use crate::proto::{
+  AttentionMaskSettingsInfo, ChannelInfo, ExecutorMetadataInfo, LlmExecutorMetadataInfo,
+  LlmMetadataInfo, LlmNpuExecutorMetadataInfo, PromptAffixesInfo, PromptTemplatesInfo,
+  SamplerParamsInfo, StateBufferSpec, StateBufferType, TokenSpec, ToolCallConfigInfo,
+};
 pub use crate::tflite::ModelContext;
 
 /// Opens a `.litertlm` file via read-only memory mapping and parses its full 3-layer DAG.
@@ -69,6 +76,35 @@ pub fn parse_litertlm_archive(
     None
   };
 
+  let llm_metadata = match header
+    .sections
+    .iter()
+    .find(|sec| sec.data_type == SectionDataType::LlmMetadataProto)
+  {
+    Some(sec) => Some(proto::decode_llm_metadata(
+      sec.index,
+      archive.section_bytes(sec.index)?,
+    )?),
+    None => None,
+  };
+
+  let executor_metadata = match header
+    .sections
+    .iter()
+    .find(|sec| sec.data_type == SectionDataType::ExecutorMetadataProto)
+  {
+    Some(sec) => Some(proto::decode_executor_metadata(
+      sec.index,
+      archive.section_bytes(sec.index)?,
+    )?),
+    None => None,
+  };
+
+  let state_buffers: Vec<StateBufferSpec> = executor_metadata
+    .as_ref()
+    .and_then(|em| em.llm_executor.as_ref())
+    .map_or_else(Vec::new, |exec| exec.state_buffers.clone());
+
   let mut models = Vec::new();
   if let Some(target_idx) = options.section_filter {
     let sec = header
@@ -100,6 +136,7 @@ pub fn parse_litertlm_archive(
       section_index: Some(sec.index),
       model_type: sec.model_type.clone(),
       backend_constraint: sec.backend_constraint.clone(),
+      state_buffers,
     };
     models.push(tflite::parse_tflite_bytes(slice, ctx, options)?);
   } else {
@@ -112,6 +149,7 @@ pub fn parse_litertlm_archive(
         section_index: Some(sec.index),
         model_type: sec.model_type.clone(),
         backend_constraint: sec.backend_constraint.clone(),
+        state_buffers: state_buffers.clone(),
       };
       models.push(tflite::parse_tflite_bytes(slice, ctx, options)?);
     }
@@ -124,6 +162,8 @@ pub fn parse_litertlm_archive(
     system_metadata: header.system_metadata.clone(),
     sections: header.sections.clone(),
     weight_sections,
+    llm_metadata,
+    executor_metadata,
     sha256_checks,
     models,
   })

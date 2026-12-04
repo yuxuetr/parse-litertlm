@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use serde::Serialize;
 
 use crate::container::{FormatVersion, MetadataValue, SectionInfo, SectionSha256Check};
+use crate::proto::{ExecutorMetadataInfo, LlmMetadataInfo, StateBufferType};
 
 /// Configuration controlling optional parsing work and JSON verbosity.
 #[derive(Debug, Clone, Default)]
@@ -26,6 +27,10 @@ pub struct ContainerDag {
   pub system_metadata: BTreeMap<String, MetadataValue>,
   pub sections: Vec<SectionInfo>,
   pub weight_sections: Vec<WeightSectionRef>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub llm_metadata: Option<LlmMetadataInfo>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub executor_metadata: Option<ExecutorMetadataInfo>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub sha256_checks: Option<Vec<SectionSha256Check>>,
   pub models: Vec<ModelDag>,
@@ -60,8 +65,41 @@ pub struct ModelDag {
   pub external_buffer_groups: Vec<ExternalBufferGroupInfo>,
   pub operator_histogram: BTreeMap<String, usize>,
   pub weight_summary: WeightSummary,
+  #[serde(skip_serializing_if = "Vec::is_empty")]
+  pub state_feedback_edges: Vec<StateFeedbackEdge>,
   pub subgraph_call_edges: Vec<SubgraphCallEdge>,
   pub subgraphs: Vec<SubgraphDag>,
+}
+
+/// Binding of a stateful buffer to input/output tensor indices of a specific `SignatureDef`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct StateSignatureBinding {
+  pub signature_key: String,
+  pub subgraph_index: usize,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub input_tensor: Option<usize>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub output_tensor: Option<usize>,
+}
+
+/// Authoritative cross-step state feedback loop derived from `ExecutorMetadataProto` + `SignatureDef`.
+///
+/// Captures how recurrent/KV-cache state tensors flow from `prefill` output into `decode` input
+/// and loop across autoregressive decode steps (`decode` output -> next `decode` input).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct StateFeedbackEdge {
+  pub name: String,
+  pub state_type: StateBufferType,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub sequence_axis: Option<i32>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub minimum_sequence_length: Option<i32>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub maximum_sequence_length: Option<i32>,
+  #[serde(skip_serializing_if = "Vec::is_empty")]
+  pub prefill_bindings: Vec<StateSignatureBinding>,
+  #[serde(skip_serializing_if = "Vec::is_empty")]
+  pub decode_bindings: Vec<StateSignatureBinding>,
 }
 
 /// Named entry point exposed by a TFLite `SignatureDef`.
@@ -265,6 +303,8 @@ pub struct TensorNode {
   pub is_graph_input: bool,
   pub is_graph_output: bool,
   pub role: TensorRole,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub state_type: Option<StateBufferType>,
   pub storage: TensorStorage,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub quantization: Option<QuantizationInfo>,
