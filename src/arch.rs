@@ -1850,11 +1850,11 @@ fn collect_segment_ops(
     // Exclude ops whose non-state output is shared with ops strictly AFTER `add_op_idx`
     // unless the op depends on `cur` (shared stem precomputations like RoPE cos/sin).
     let is_shared_with_later = sg.operators.get(prod_idx).is_some_and(|op| {
-      op.outputs.iter().flatten().any(|&ot| {
-        sg.tensors.get(ot).is_some_and(|ot_node| {
-          ot_node.role != TensorRole::State
-            && !ot_node.is_graph_output
-            && ot_node.consumer_ops.iter().any(|&c| c > add_op_idx + 1)
+      op.outputs.iter().flatten().any(|&out_idx| {
+        sg.tensors.get(out_idx).is_some_and(|out_node| {
+          out_node.role != TensorRole::State
+            && !out_node.is_graph_output
+            && out_node.consumer_ops.iter().any(|&c| c > add_op_idx + 1)
         })
       })
     });
@@ -1946,7 +1946,11 @@ fn find_longest_residual_seed(sg: &SubgraphDag, require_2d_or_3d: bool) -> Optio
             .first()
             .copied()
             .flatten()
-            .is_some_and(|ot| sg.tensors.get(ot).is_some_and(|ot_n| ot_n.shape == t.shape))
+            .is_some_and(|out_idx| {
+              sg.tensors
+                .get(out_idx)
+                .is_some_and(|out_node| out_node.shape == t.shape)
+            })
           && op.inputs.iter().flatten().all(|&inp| {
             sg.tensors
               .get(inp)
@@ -2058,11 +2062,17 @@ fn classify_lm_segment(
   let is_mixer = is_gdn || is_qsa || is_std_attn;
 
   let is_moe = has_custom("moe");
-  let is_swiglu = has_comp("odml.swiglu") || is_unfused_swiglu(&ops);
-  let is_geglu = has_comp("odml.geglu") || is_unfused_geglu(&ops);
-  let is_gelu_mlp =
-    !is_geglu && ops.iter().any(|o| o.op_name == "GELU") && count_non_hc_fc(sg, &ops) >= 2;
-  let is_ffn = is_moe || is_swiglu || is_geglu || is_gelu_mlp;
+  let is_fused_ffn = has_comp("odml.swiglu") || has_comp("odml.geglu");
+  // When a block already contains an explicit token mixer (GDN/QSA/Attention), do NOT trigger
+  // unfused MLP heuristics on internal gating ops (e.g., hyper-connection SiLU bottlenecks or
+  // gated attention output gates).
+  let is_swiglu = has_comp("odml.swiglu") || (!is_mixer && is_unfused_swiglu(sg, &ops));
+  let is_geglu = has_comp("odml.geglu") || (!is_mixer && is_unfused_geglu(sg, &ops));
+  let is_gelu_mlp = !is_mixer
+    && !is_geglu
+    && ops.iter().any(|o| o.op_name == "GELU")
+    && count_non_hc_fc(sg, &ops) >= 2;
+  let is_ffn = is_moe || is_fused_ffn || is_swiglu || is_geglu || is_gelu_mlp;
 
   // Handle combined parallel Attention + FFN in a single residual block (rare).
   if is_mixer && is_ffn {
@@ -2868,9 +2878,9 @@ fn extract_ffn_block(
   }
 
   // Unfused SwiGLU / GeGLU / GELU MLP.
-  let (kind, inter) = if is_unfused_swiglu(ops) {
+  let (kind, inter) = if is_unfused_swiglu(sg, ops) {
     (FfnKind::SwiGlu, infer_unfused_mlp_intermediate(sg, ops))
-  } else if is_unfused_geglu(ops) {
+  } else if is_unfused_geglu(sg, ops) {
     (FfnKind::GeGlu, infer_unfused_mlp_intermediate(sg, ops))
   } else if ops.iter().any(|o| o.op_name == "GELU") {
     (FfnKind::GeluMlp, infer_unfused_mlp_intermediate(sg, ops))
@@ -2890,24 +2900,58 @@ fn extract_ffn_block(
   }
 }
 
-fn is_unfused_swiglu(ops: &[&OperatorNode]) -> bool {
+/// Recognizes unfused SwiGLU (`down_proj(silu(gate_proj(x)) * up_proj(x))`):
+/// requires two sibling `FULLY_CONNECTED` projections sharing the same input tensor (gate & up)
+/// with matching output width, a `LOGISTIC` + `MUL` SiLU gate, and a `down_proj` `FULLY_CONNECTED`.
+fn is_unfused_swiglu(sg: &SubgraphDag, ops: &[&OperatorNode]) -> bool {
   let has_logistic = ops.iter().any(|o| o.op_name == "LOGISTIC");
-  let fc_count = ops
-    .iter()
-    .filter(|o| o.op_name == "FULLY_CONNECTED")
-    .count();
   let mul_count = ops.iter().filter(|o| o.op_name == "MUL").count();
-  has_logistic && fc_count >= 3 && mul_count >= 2
+  has_logistic && mul_count >= 2 && has_sibling_gate_up_fc(sg, ops)
 }
 
-fn is_unfused_geglu(ops: &[&OperatorNode]) -> bool {
+/// Recognizes unfused GeGLU (`down_proj(gelu(gate_proj(x)) * up_proj(x))`).
+fn is_unfused_geglu(sg: &SubgraphDag, ops: &[&OperatorNode]) -> bool {
   let has_gelu = ops.iter().any(|o| o.op_name == "GELU");
-  let fc_count = ops
-    .iter()
-    .filter(|o| o.op_name == "FULLY_CONNECTED")
-    .count();
   let mul_count = ops.iter().filter(|o| o.op_name == "MUL").count();
-  has_gelu && fc_count >= 3 && mul_count >= 1
+  has_gelu && mul_count >= 1 && has_sibling_gate_up_fc(sg, ops)
+}
+
+fn has_sibling_gate_up_fc(sg: &SubgraphDag, ops: &[&OperatorNode]) -> bool {
+  let fcs: Vec<&OperatorNode> = ops
+    .iter()
+    .copied()
+    .filter(|o| o.op_name == "FULLY_CONNECTED")
+    .collect();
+  if fcs.len() < 3 {
+    return false;
+  }
+  for i in 0..fcs.len() {
+    let Some(Some(in_i)) = fcs[i].inputs.first() else {
+      continue;
+    };
+    let out_dim_i = fcs[i]
+      .outputs
+      .first()
+      .copied()
+      .flatten()
+      .and_then(|ti| sg.tensors.get(ti))
+      .and_then(|t| t.shape.last().copied());
+    for fc_j in &fcs[i + 1..] {
+      if fc_j.inputs.first().copied().flatten() == Some(*in_i) {
+        let out_dim_j = fc_j
+          .outputs
+          .first()
+          .copied()
+          .flatten()
+          .and_then(|ti| sg.tensors.get(ti))
+          .and_then(|t| t.shape.last().copied());
+        if out_dim_i.is_some() && out_dim_i == out_dim_j {
+          return true;
+        }
+      }
+    }
+  }
+  false
 }
 
 fn count_non_hc_fc(sg: &SubgraphDag, ops: &[&OperatorNode]) -> usize {
@@ -3399,13 +3443,32 @@ fn analyze_vision_encoder(
     None
   };
 
-  // Pair alternating (Attention, MLP) residual segments into VisionLayerArch.
+  // Pair ViT Transformer (Attention, MLP) residual segments, skipping stem patch/pos-embed ADDs.
   let mut layers = Vec::new();
   let mut num_heads = None;
   let mut head_dim = None;
   let mut mlp_dim = None;
   let mut mlp_activation = None;
   let mut norm_kind = None;
+
+  let is_vit_attn = |ops: &[&OperatorNode]| {
+    (ops.iter().any(|o| o.op_name == "BATCH_MATMUL") && ops.iter().any(|o| o.op_name == "SOFTMAX"))
+      || ops.iter().any(|o| {
+        o.composite.as_ref().is_some_and(|c| {
+          c.name == "odml.sdpa_transposed" || c.name == "odml.scaled_dot_product_attention"
+        })
+      })
+  };
+  let is_vit_mlp = |ops: &[&OperatorNode]| {
+    ops.iter().any(|o| {
+      o.op_name == "GELU"
+        || o.op_name == "LOGISTIC"
+        || o
+          .composite
+          .as_ref()
+          .is_some_and(|c| c.name == "odml.swiglu" || c.name == "odml.geglu")
+    }) && ops.iter().any(|o| o.op_name == "FULLY_CONNECTED")
+  };
 
   let mut idx = 0;
   while idx < spine.len() {
@@ -3415,11 +3478,16 @@ fn analyze_vision_encoder(
       .iter()
       .filter_map(|&i| sg.operators.get(i))
       .collect();
+    if !is_vit_attn(&ops_a) {
+      idx += 1;
+      continue;
+    }
+
     if norm_kind.is_none() {
       norm_kind = detect_vit_norm_kind(&ops_a);
     }
     if num_heads.is_none() || head_dim.is_none() {
-      let (nh, hd) = infer_vit_heads(sg, &ops_a);
+      let (nh, hd) = infer_vit_heads(sg, &ops_a, hidden_size);
       if num_heads.is_none() {
         num_heads = nh;
       }
@@ -3434,18 +3502,23 @@ fn analyze_vision_encoder(
         .iter()
         .filter_map(|&i| sg.operators.get(i))
         .collect();
-      if mlp_dim.is_none() {
-        mlp_dim = infer_unfused_mlp_intermediate(sg, &ops_b);
-      }
-      if mlp_activation.is_none() {
-        if ops_b.iter().any(|o| o.op_name == "GELU") {
-          mlp_activation = Some("gelu".to_owned());
-        } else if ops_b.iter().any(|o| o.op_name == "LOGISTIC") {
-          mlp_activation = Some("silu".to_owned());
+      if is_vit_mlp(&ops_b) {
+        if mlp_dim.is_none() {
+          mlp_dim = infer_unfused_mlp_intermediate(sg, &ops_b);
         }
+        if mlp_activation.is_none() {
+          if ops_b.iter().any(|o| o.op_name == "GELU") {
+            mlp_activation = Some("gelu".to_owned());
+          } else if ops_b.iter().any(|o| o.op_name == "LOGISTIC") {
+            mlp_activation = Some("silu".to_owned());
+          }
+        }
+        idx += 2;
+        (Some(seg_b.op_range), seg_b.op_range.1)
+      } else {
+        idx += 1;
+        (None, seg_a.op_range.1)
       }
-      idx += 2;
-      (Some(seg_b.op_range), seg_b.op_range.1)
     } else {
       idx += 1;
       (None, seg_a.op_range.1)
@@ -3526,8 +3599,12 @@ fn detect_vit_norm_kind(ops: &[&OperatorNode]) -> Option<NormKind> {
   }
 }
 
-fn infer_vit_heads(sg: &SubgraphDag, ops: &[&OperatorNode]) -> (Option<usize>, Option<usize>) {
-  // Look for `RESHAPE` to 4D `[1, tokens, num_heads, head_dim]` or `[1, num_heads, tokens, head_dim]`.
+fn infer_vit_heads(
+  sg: &SubgraphDag,
+  ops: &[&OperatorNode],
+  hidden_size: Option<usize>,
+) -> (Option<usize>, Option<usize>) {
+  let mut fallback = (None, None);
   for op in ops {
     if op.op_name == "RESHAPE"
       && let Some(Some(out_t)) = op.outputs.first()
@@ -3541,11 +3618,16 @@ fn infer_vit_heads(sg: &SubgraphDag, ops: &[&OperatorNode]) -> (Option<usize>, O
         && (4..=64).contains(&h)
         && (32..=256).contains(&hd)
       {
-        return (Some(h), Some(hd));
+        if hidden_size.is_some_and(|hs| h * hd == hs) {
+          return (Some(h), Some(hd));
+        }
+        if fallback.0.is_none() {
+          fallback = (Some(h), Some(hd));
+        }
       }
     }
   }
-  (None, None)
+  fallback
 }
 
 fn analyze_per_layer_embedder(model: &ModelDag) -> PerLayerEmbedderArch {

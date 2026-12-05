@@ -1109,21 +1109,21 @@ pub fn format_architecture_report(
     if let Some(stem) = &lm.stem {
       let _ = writeln!(
         &mut out,
-        "  Stem: {:?} | ops=[{}..{}) | embed_shape={:?} | quant={}",
+        "  Stem: {:?} | ops=[{}..{}) | embed_shape={} | quant={}",
         stem.embedding_source,
         stem.op_range.0,
         stem.op_range.1,
-        stem.embedding_shape,
+        opt_shape_str(stem.embedding_shape.as_deref()),
         stem.embedding_quant.as_deref().unwrap_or("-"),
       );
     }
     if let Some(head) = &lm.head {
       let _ = writeln!(
         &mut out,
-        "  LM Head: ops=[{}..{}) | shape={:?} | quant={} | final_norm={} | hc_collapse={}",
+        "  LM Head: ops=[{}..{}) | shape={} | quant={} | final_norm={} | hc_collapse={}",
         head.op_range.0,
         head.op_range.1,
-        head.lm_head_shape,
+        opt_shape_str(head.lm_head_shape.as_deref()),
         head.lm_head_quant.as_deref().unwrap_or("-"),
         head
           .final_norm
@@ -1134,24 +1134,34 @@ pub fn format_architecture_report(
     }
 
     if !lm.layer_schedule.is_empty() {
-      let _ = writeln!(
-        &mut out,
-        "  Layer Schedule ({} contiguous runs):",
-        lm.layer_schedule.len()
-      );
-      for run in &lm.layer_schedule {
-        if run.start_layer == run.end_layer_inclusive {
-          let _ = writeln!(
-            &mut out,
-            "    L{:<3}        x1   {}",
-            run.start_layer, run.pattern_tag
-          );
-        } else {
-          let _ = writeln!(
-            &mut out,
-            "    L{:<3}..L{:<3}   x{:<3} {}",
-            run.start_layer, run.end_layer_inclusive, run.count, run.pattern_tag
-          );
+      if let Some((repeats, cycle_desc)) = detect_repeating_schedule(&lm.layer_schedule) {
+        let _ = writeln!(
+          &mut out,
+          "  Layer Schedule: {repeats}x [ {cycle_desc} ] ({} runs total)",
+          lm.layer_schedule.len()
+        );
+      } else {
+        let _ = writeln!(
+          &mut out,
+          "  Layer Schedule ({} contiguous runs):",
+          lm.layer_schedule.len()
+        );
+      }
+      if options.show_all_layers || lm.layer_schedule.len() <= 8 {
+        for run in &lm.layer_schedule {
+          if run.start_layer == run.end_layer_inclusive {
+            let _ = writeln!(
+              &mut out,
+              "    L{:<3}        x1   {}",
+              run.start_layer, run.pattern_tag
+            );
+          } else {
+            let _ = writeln!(
+              &mut out,
+              "    L{:<3}..L{:<3}   x{:<3} {}",
+              run.start_layer, run.end_layer_inclusive, run.count, run.pattern_tag
+            );
+          }
         }
       }
     }
@@ -1210,25 +1220,27 @@ pub fn format_architecture_report(
     );
     let _ = writeln!(
       &mut out,
-      "  layers={} | hidden={} | heads={} | head_dim={} | mlp={} ({}) | norm={:?} | 2d_rope={} | patches={}",
+      "  layers={} | hidden={} | heads={} | head_dim={} | mlp={} ({}) | norm={} | 2d_rope={} | patches={}",
       vis.num_layers,
       opt_usize_str(vis.hidden_size),
       opt_usize_str(vis.num_heads),
       opt_usize_str(vis.head_dim),
       opt_usize_str(vis.mlp_dim),
       vis.mlp_activation.as_deref().unwrap_or("-"),
-      vis.norm_kind,
+      vis
+        .norm_kind
+        .map_or_else(|| "-".to_owned(), |n| format!("{n:?}")),
       vis.has_2d_rope,
       opt_usize_str(vis.patch_count),
     );
     let _ = writeln!(
       &mut out,
-      "  weights={} | est_params={} | out={:?} | adapter_sec={:?} adapter_out={:?}",
+      "  weights={} | est_params={} | out={} | adapter_sec={} adapter_out={}",
       format_bytes(vis.weight_bytes),
       format_params(vis.estimated_params),
-      vis.output_shape,
-      vis.adapter_section_index,
-      vis.adapter_output_shape,
+      opt_shape_str(vis.output_shape.as_deref()),
+      opt_usize_str(vis.adapter_section_index),
+      opt_shape_str(vis.adapter_output_shape.as_deref()),
     );
   }
 
@@ -1242,10 +1254,10 @@ pub fn format_architecture_report(
     );
     let _ = writeln!(
       &mut out,
-      "  input={:?} | output={:?} | ngram_window={:?} | lookup_ops={} | weights={} | est_params={}",
-      ple.input_shape,
-      ple.output_shape,
-      ple.ngram_window,
+      "  input={} | output={} | ngram_window={} | lookup_ops={} | weights={} | est_params={}",
+      opt_shape_str(ple.input_shape.as_deref()),
+      opt_shape_str(ple.output_shape.as_deref()),
+      opt_usize_str(ple.ngram_window),
       ple.num_lookup_tables,
       format_bytes(ple.weight_bytes),
       format_params(ple.estimated_params),
@@ -1335,14 +1347,14 @@ fn write_layer_detail_line(out: &mut String, layer: &TransformerLayerArch) {
   for inj in &layer.post_layer_injections {
     let _ = writeln!(
       out,
-      "      + post-L{} {:?} ops=[{}..{}) conv_steps={} kernel={:?} ple_shape={:?} states={:?} ({})",
+      "      + post-L{} {:?} ops=[{}..{}) conv_steps={} kernel={} ple_shape={} states={:?} ({})",
       layer.layer_index,
       inj.kind,
       inj.op_range.0,
       inj.op_range.1,
       inj.conv_steps,
-      inj.conv_kernel,
-      inj.ple_input_shape,
+      opt_i64_str(inj.conv_kernel),
+      opt_shape_str(inj.ple_input_shape.as_deref()),
       inj.state_names,
       format_bytes(inj.weight_bytes),
     );
@@ -1355,8 +1367,10 @@ fn format_mixer_short(m: &MixerBlock) -> String {
     MixerKind::GatedDeltaNet => {
       if let Some(g) = &m.gated_delta {
         parts.push(format!(
-          "GDN(conv_k={:?}, state={:?}, gate={:?})",
-          g.conv_kernel, g.state_shape, g.output_gate_type
+          "GDN(conv_k={}, state={:?}, gate={})",
+          opt_i64_str(g.conv_kernel),
+          g.state_shape,
+          g.output_gate_type.as_deref().unwrap_or("-")
         ));
       } else {
         parts.push("GDN".to_owned());
@@ -1364,29 +1378,34 @@ fn format_mixer_short(m: &MixerBlock) -> String {
     }
     MixerKind::SparseAttention => {
       parts.push(format!(
-        "QSA({:?}Q/{:?}KV d={:?})",
-        m.num_heads, m.num_kv_heads, m.head_dim
+        "QSA({}Q/{}KV d={})",
+        opt_usize_str(m.num_heads),
+        opt_usize_str(m.num_kv_heads),
+        opt_usize_str(m.head_dim)
       ));
       if let Some(idx) = &m.sparse_indexer {
         parts.push(format!(
-          "idx(topk={:?}, x{:?})",
-          idx.block_topk, idx.compress_ratio
+          "idx(topk={}, x{})",
+          opt_i64_str(idx.block_topk),
+          opt_i64_str(idx.compress_ratio)
         ));
       }
     }
     MixerKind::SlidingWindowAttention => {
       parts.push(format!(
-        "SWA({:?}Q/{:?}KV d={:?}, win={:?})",
-        m.num_heads,
-        m.num_kv_heads,
-        m.head_dim,
-        m.kv_cache.as_ref().and_then(|k| k.sliding_window_size)
+        "SWA({}Q/{}KV d={}, win={})",
+        opt_usize_str(m.num_heads),
+        opt_usize_str(m.num_kv_heads),
+        opt_usize_str(m.head_dim),
+        opt_i32_str(m.kv_cache.as_ref().and_then(|k| k.sliding_window_size))
       ));
     }
     MixerKind::FullAttention => {
       parts.push(format!(
-        "GQA({:?}Q/{:?}KV d={:?})",
-        m.num_heads, m.num_kv_heads, m.head_dim
+        "GQA({}Q/{}KV d={})",
+        opt_usize_str(m.num_heads),
+        opt_usize_str(m.num_kv_heads),
+        opt_usize_str(m.head_dim)
       ));
       if let Some(shared) = m.kv_cache.as_ref().and_then(|k| k.shared_from_layer) {
         parts.push(format!("kv_shared_from=L{shared}"));
@@ -1422,8 +1441,8 @@ fn format_ffn_short(f: &FfnBlock) -> String {
           .as_ref()
           .map(|s| {
             format!(
-              "+Shared({:?}{})",
-              s.intermediate_size,
+              "+Shared({}{})",
+              opt_usize_str(s.intermediate_size),
               if s.has_scalar_sigmoid_gate {
                 ",sig_gate"
               } else {
@@ -1433,8 +1452,11 @@ fn format_ffn_short(f: &FfnBlock) -> String {
           })
           .unwrap_or_default();
         format!(
-          "MoE({:?}E/top{:?} h={:?} {:?}){shared}",
-          m.num_experts, m.num_active_experts, m.expert_intermediate_size, m.weight_type
+          "MoE({}E/top{} h={} {}){shared}",
+          opt_usize_str(m.num_experts),
+          opt_usize_str(m.num_active_experts),
+          opt_usize_str(m.expert_intermediate_size),
+          m.weight_type.as_deref().unwrap_or("-")
         )
       } else {
         "MoE".to_owned()
@@ -1455,6 +1477,48 @@ fn format_ffn_short(f: &FfnBlock) -> String {
 
 fn opt_usize_str(v: Option<usize>) -> String {
   v.map_or_else(|| "-".to_owned(), |n| n.to_string())
+}
+
+fn opt_i64_str(v: Option<i64>) -> String {
+  v.map_or_else(|| "-".to_owned(), |n| n.to_string())
+}
+
+fn opt_i32_str(v: Option<i32>) -> String {
+  v.map_or_else(|| "-".to_owned(), |n| n.to_string())
+}
+
+fn opt_shape_str(v: Option<&[i32]>) -> String {
+  v.map_or_else(|| "-".to_owned(), |s| format!("{s:?}"))
+}
+
+/// Detects an exact repeating cycle in `LayerScheduleRun` (e.g., `10x [3x GDN + 1x QSA]`).
+fn detect_repeating_schedule(runs: &[crate::arch::LayerScheduleRun]) -> Option<(usize, String)> {
+  if runs.len() < 4 {
+    return None;
+  }
+  for period in 2..=(runs.len() / 2) {
+    if !runs.len().is_multiple_of(period) {
+      continue;
+    }
+    let repeats = runs.len() / period;
+    let first = &runs[..period];
+    let matches_all = (1..repeats).all(|r| {
+      let slice = &runs[r * period..(r + 1) * period];
+      slice
+        .iter()
+        .zip(first)
+        .all(|(a, b)| a.count == b.count && a.pattern_tag == b.pattern_tag)
+    });
+    if matches_all {
+      let desc = first
+        .iter()
+        .map(|run| format!("{}x {}", run.count, run.pattern_tag))
+        .collect::<Vec<_>>()
+        .join(" + ");
+      return Some((repeats, desc));
+    }
+  }
+  None
 }
 
 /// Exports a high-level Level-1 + Level-2 architecture diagram as Graphviz DOT.

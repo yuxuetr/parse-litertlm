@@ -18,4 +18,4 @@
 - [x] **Task 11** *(DONE)*: Implement residual-spine architecture recovery engine (`src/arch.rs`) covering standard, multi-stream hyper-connection, hybrid GDN/QSA/MoE, PLE, ViT, Gemma 4-Norm/Local-Global/KV-Shared, and quantization/parameter accounting with unit tests
 - [x] **Task 12** *(DONE)*: Implement offline HuggingFace `config.json` parser and tri-state field reconciliation (`src/hf_config.rs`) with unit tests
 - [x] **Task 13** *(DONE)*: Add `parse-litertlm arch` subcommand, architecture text/DOT exporters (`dot --level arch` and `dot --layer <N>`), and update `README.md`
-- [ ] **Task 14** *(TODO)*: Verify end-to-end against `Qwen3-0.6B`, `Nanbeige4.1-3B`, `Qwen4-35B-A3B` (and synthetic Gemma + `config.json` fixtures) and pass all quality gates (`fmt`, `clippy`, `nextest`, `typos`, `deny`, 0 `unwrap`/`expect`)
+- [x] **Task 14** *(DONE)*: Verify end-to-end against `Qwen3-0.6B`, `Nanbeige4.1-3B`, `Qwen4-35B-A3B` (and synthetic Gemma + `config.json` fixtures) and pass all quality gates (`fmt`, `clippy`, `nextest`, `typos`, `deny`, 0 `unwrap`/`expect`)
