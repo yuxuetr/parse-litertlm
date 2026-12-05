@@ -48,9 +48,9 @@ pub use crate::hf_config::{
 };
 pub use crate::proto::{
   AttentionMaskSettingsInfo, AudioPreprocessorInfo, ChannelInfo, ExecutorMetadataInfo,
-  LlmExecutorMetadataInfo, LlmMetadataInfo, LlmNpuExecutorMetadataInfo, MultimodalPreprocessorInfo,
-  PromptAffixesInfo, PromptTemplatesInfo, SamplerParamsInfo, StateBufferSpec, StateBufferType,
-  TokenSpec, ToolCallConfigInfo, VisionPreprocessorInfo,
+  LegacyToolCallInfo, LlmExecutorMetadataInfo, LlmMetadataInfo, LlmNpuExecutorMetadataInfo,
+  MultimodalPreprocessorInfo, PromptAffixesInfo, PromptTemplatesInfo, SamplerParamsInfo,
+  StateBufferSpec, StateBufferType, TokenSpec, ToolCallConfigInfo, VisionPreprocessorInfo,
 };
 pub use crate::tflite::ModelContext;
 pub use crate::tokenizer::{

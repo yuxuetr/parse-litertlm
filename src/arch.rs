@@ -4586,6 +4586,7 @@ mod tests {
         kv_cache_init_value: None,
         min_runtime_version: None,
         tool_call_config: None,
+        legacy_tool_call: None,
       }),
       executor_metadata: None,
       tokenizer: None,
