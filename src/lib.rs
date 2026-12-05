@@ -1,3 +1,4 @@
+pub mod arch;
 pub mod container;
 pub mod dag;
 pub mod error;
@@ -11,6 +12,16 @@ use std::path::Path;
 
 use memmap2::MmapOptions;
 
+pub use crate::arch::{
+  ArchLlmMetadataSummary, ArchitectureReport, ComponentRole, ComponentSummary, EmbeddingSource,
+  FfnBlock, FfnKind, GatedDeltaInfo, InterLayerBlock, InterLayerKind, KvCacheInfo,
+  LanguageModelArch, LayerScheduleRun, LmHeadInfo, MixerBlock, MixerKind, ModelDimensions, MoeInfo,
+  NormInfo, NormKind, NormPlacement, PerLayerEmbedderArch, PipelineEdge, ProjectionInfo,
+  QsaIndexerInfo, QuantBucket, QuantizationSummary, ResidualStreamInfo, ResidualStreamKind,
+  RopeInfo, SharedExpertInfo, SpecialOperatorSummary, StemInfo, SystemPipeline,
+  TransformerLayerArch, VisionEncoderArch, VisionLayerArch, analyze_architecture,
+  analyze_standalone_model,
+};
 pub use crate::container::{
   ContainerHeader, FormatVersion, LiteRtLmArchive, LiteRtLmFile, MetadataValue, SectionDataType,
   SectionInfo, SectionSha256Check, Sha256CheckStatus,
