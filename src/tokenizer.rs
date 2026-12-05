@@ -83,6 +83,7 @@ pub struct TokenizerInfo {
   pub pad_token: Option<TokenizerSpecialToken>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub pipeline: Option<TokenizerPipelineInfo>,
+  /// Special, control, and added/user-defined token entries (distinguished by `kind`).
   #[serde(skip_serializing_if = "Vec::is_empty")]
   pub special_tokens: Vec<TokenizerSpecialToken>,
   /// Readable text resolved for numeric token IDs referenced in `LlmMetadataProto`

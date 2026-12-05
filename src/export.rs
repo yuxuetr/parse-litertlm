@@ -1822,23 +1822,49 @@ fn format_tokenizer_block(out: &mut String, tok: &TokenizerInfo, embedding_vocab
 
   if !tok.special_tokens.is_empty() {
     const PREVIEW_LIMIT: usize = 12;
+    let total = tok.special_tokens.len();
+    let heading = match tok.format {
+      TokenizerFormat::HfTokenizerZlib => {
+        let special_n = tok
+          .special_tokens
+          .iter()
+          .filter(|t| t.kind == "special")
+          .count();
+        let non_special_n = total.saturating_sub(special_n);
+        if non_special_n == 0 {
+          format!("special_tokens ({total})")
+        } else {
+          format!("added_tokens ({total}: {special_n} special, {non_special_n} non-special)")
+        }
+      }
+      TokenizerFormat::SpTokenizer => {
+        let user_defined_n = tok
+          .special_tokens
+          .iter()
+          .filter(|t| t.kind == "user_defined")
+          .count();
+        let special_n = total.saturating_sub(user_defined_n);
+        if user_defined_n == 0 {
+          format!("special_tokens ({total})")
+        } else {
+          format!(
+            "special/user_defined_tokens ({total}: {special_n} special, {user_defined_n} user_defined)"
+          )
+        }
+      }
+    };
     let shown: Vec<String> = tok
       .special_tokens
       .iter()
       .take(PREVIEW_LIMIT)
       .map(|t| format!("{}:{:?}", t.id, t.content))
       .collect();
-    let tail = if tok.special_tokens.len() > PREVIEW_LIMIT {
-      format!(", ... (+{} more)", tok.special_tokens.len() - PREVIEW_LIMIT)
+    let tail = if total > PREVIEW_LIMIT {
+      format!(", ... (+{} more)", total - PREVIEW_LIMIT)
     } else {
       String::new()
     };
-    let _ = writeln!(
-      out,
-      "  special_tokens ({}): [{}{tail}]",
-      tok.special_tokens.len(),
-      shown.join(", "),
-    );
+    let _ = writeln!(out, "  {heading}: [{}{tail}]", shown.join(", "));
   }
 }
 
@@ -2836,11 +2862,18 @@ mod tests {
       eos_token: None,
       pad_token: None,
       pipeline: None,
-      special_tokens: vec![crate::tokenizer::TokenizerSpecialToken {
-        id: 248_046,
-        content: "<|im_end|>".to_owned(),
-        kind: "special".to_owned(),
-      }],
+      special_tokens: vec![
+        crate::tokenizer::TokenizerSpecialToken {
+          id: 248_046,
+          content: "<|im_end|>".to_owned(),
+          kind: "special".to_owned(),
+        },
+        crate::tokenizer::TokenizerSpecialToken {
+          id: 248_060,
+          content: "<|fim_prefix|>".to_owned(),
+          kind: "added".to_owned(),
+        },
+      ],
       resolved_metadata_tokens: resolved.clone(),
     };
     assert_eq!(
@@ -2852,7 +2885,48 @@ mod tests {
     format_tokenizer_block(&mut tok_out, &tok, Some(248_320));
     assert!(tok_out.contains("HF_Tokenizer_Zlib | model=BPE"));
     assert!(tok_out.contains("total=248077 | embedding=248320 (+243 padded)"));
+    assert!(tok_out.contains("added_tokens (2: 1 special, 1 non-special):"));
     assert!(tok_out.contains("248046:\"<|im_end|>\""));
+
+    let sp_tok = TokenizerInfo {
+      section_index: 1,
+      format: TokenizerFormat::SpTokenizer,
+      raw_section_bytes: 2_000_000,
+      uncompressed_bytes: None,
+      model_type: Some("BPE".to_owned()),
+      base_vocab_size: 165_841,
+      added_tokens_count: 1,
+      special_tokens_count: 2,
+      byte_tokens_count: 256,
+      total_vocab_size: 166_144,
+      byte_fallback: Some(true),
+      unk_token: None,
+      bos_token: None,
+      eos_token: None,
+      pad_token: None,
+      pipeline: None,
+      special_tokens: vec![
+        crate::tokenizer::TokenizerSpecialToken {
+          id: 0,
+          content: "<unk>".to_owned(),
+          kind: "unknown".to_owned(),
+        },
+        crate::tokenizer::TokenizerSpecialToken {
+          id: 1,
+          content: "<s>".to_owned(),
+          kind: "control".to_owned(),
+        },
+        crate::tokenizer::TokenizerSpecialToken {
+          id: 166_100,
+          content: "<|im_start|>".to_owned(),
+          kind: "user_defined".to_owned(),
+        },
+      ],
+      resolved_metadata_tokens: BTreeMap::new(),
+    };
+    let mut sp_out = String::new();
+    format_tokenizer_block(&mut sp_out, &sp_tok, None);
+    assert!(sp_out.contains("special/user_defined_tokens (3: 2 special, 1 user_defined):"));
 
     assert_eq!(
       format_small_const(&SmallConstantValue::Int32(vec![1, 16, 1, 128])),
