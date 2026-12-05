@@ -3,6 +3,7 @@ pub mod container;
 pub mod dag;
 pub mod error;
 pub mod export;
+pub mod hf_config;
 pub mod proto;
 pub(crate) mod schema;
 pub mod tflite;
@@ -35,6 +36,10 @@ pub use crate::dag::{
 };
 pub use crate::error::ParseError;
 pub use crate::export::{DotOptions, SubgraphSelector, SummaryOptions};
+pub use crate::hf_config::{
+  ConfigReconciliation, HfModelConfig, HfTextConfig, HfVisionConfig, ReconciliationItem,
+  ReconciliationStatus, load_hf_config, parse_hf_config_str, reconcile_config,
+};
 pub use crate::proto::{
   AttentionMaskSettingsInfo, AudioPreprocessorInfo, ChannelInfo, ExecutorMetadataInfo,
   LlmExecutorMetadataInfo, LlmMetadataInfo, LlmNpuExecutorMetadataInfo, MultimodalPreprocessorInfo,

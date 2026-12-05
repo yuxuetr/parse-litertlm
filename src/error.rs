@@ -69,6 +69,9 @@ pub enum ParseError {
     message: String,
   },
 
+  #[error("invalid HuggingFace config JSON at {path}: {message}")]
+  InvalidConfigJson { path: PathBuf, message: String },
+
   #[error("model selector error: {0}")]
   Selection(String),
 }

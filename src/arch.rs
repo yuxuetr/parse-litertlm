@@ -7,6 +7,7 @@ use crate::dag::{
   ContainerDag, DecodedCustomOptions, ModelDag, OperatorNode, QuantizationDetailsInfo, SubgraphDag,
   TensorNode, TensorRole, TensorStorage,
 };
+use crate::hf_config::ConfigReconciliation;
 use crate::proto::{
   AttentionMaskSettingsInfo, ChannelInfo, MultimodalPreprocessorInfo, StateBufferType,
 };
@@ -26,6 +27,8 @@ pub struct ArchitectureReport {
   #[serde(skip_serializing_if = "Option::is_none")]
   pub per_layer_embedder: Option<PerLayerEmbedderArch>,
   pub quantization_summary: QuantizationSummary,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub config_reconciliation: Option<ConfigReconciliation>,
 }
 
 /// Concise LLM metadata excerpt relevant to architecture visualization.
@@ -630,6 +633,7 @@ pub fn analyze_architecture(dag: &ContainerDag) -> ArchitectureReport {
     vision_encoder,
     per_layer_embedder,
     quantization_summary,
+    config_reconciliation: None,
   }
 }
 
@@ -663,6 +667,7 @@ pub fn analyze_standalone_model(model: &ModelDag) -> ArchitectureReport {
     vision_encoder,
     per_layer_embedder: None,
     quantization_summary,
+    config_reconciliation: None,
   }
 }
 
