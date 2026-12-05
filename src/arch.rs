@@ -4,13 +4,15 @@ use serde::Serialize;
 
 use crate::container::FormatVersion;
 use crate::dag::{
-  ContainerDag, DecodedCustomOptions, ModelDag, OperatorNode, QuantizationDetailsInfo, SubgraphDag,
-  TensorNode, TensorRole, TensorStorage,
+  ContainerDag, DecodedCustomOptions, ModelDag, ModelMetadataEntry, OperatorNode,
+  QuantizationDetailsInfo, SmallConstantValue, SubgraphDag, TensorNode, TensorRole, TensorStorage,
 };
 use crate::hf_config::ConfigReconciliation;
 use crate::proto::{
-  AttentionMaskSettingsInfo, ChannelInfo, MultimodalPreprocessorInfo, StateBufferType,
+  AttentionMaskSettingsInfo, ChannelInfo, LegacyToolCallInfo, MultimodalPreprocessorInfo,
+  PromptTemplatesInfo, StateBufferType, TokenSpec, ToolCallConfigInfo,
 };
+use crate::tokenizer::TokenizerInfo;
 
 /// Top-level Level-4 semantic architecture report recovered from a `.litertlm` container.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -19,6 +21,8 @@ pub struct ArchitectureReport {
   pub file_size: u64,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub llm_metadata: Option<ArchLlmMetadataSummary>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub tokenizer: Option<TokenizerInfo>,
   pub pipeline: SystemPipeline,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub language_model: Option<LanguageModelArch>,
@@ -39,6 +43,12 @@ pub struct ArchLlmMetadataSummary {
   #[serde(skip_serializing_if = "Option::is_none")]
   pub max_num_tokens: Option<i32>,
   #[serde(skip_serializing_if = "Option::is_none")]
+  pub start_token: Option<TokenSpec>,
+  #[serde(skip_serializing_if = "Vec::is_empty")]
+  pub stop_tokens: Vec<TokenSpec>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub pad_token: Option<TokenSpec>,
+  #[serde(skip_serializing_if = "Option::is_none")]
   pub supports_thinking: Option<bool>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub supports_function_calling: Option<bool>,
@@ -46,6 +56,12 @@ pub struct ArchLlmMetadataSummary {
   pub min_runtime_version: Option<String>,
   #[serde(skip_serializing_if = "Vec::is_empty")]
   pub channels: Vec<ChannelInfo>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub prompt_templates: Option<PromptTemplatesInfo>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub tool_call_config: Option<ToolCallConfigInfo>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub legacy_tool_call: Option<LegacyToolCallInfo>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub multimodal: Option<MultimodalPreprocessorInfo>,
 }
@@ -111,6 +127,8 @@ pub struct ComponentSummary {
   pub weight_bytes: u64,
   pub estimated_params: u64,
   pub quantization_buckets: Vec<QuantBucket>,
+  #[serde(skip_serializing_if = "Vec::is_empty")]
+  pub metadata: Vec<ModelMetadataEntry>,
 }
 
 /// Inferred dataflow connection between two container model components.
@@ -140,7 +158,15 @@ pub struct QuantizationSummary {
   pub total_unique_weight_bytes: u64,
   pub total_estimated_params: u64,
   pub quant_scale_bytes: u64,
+  #[serde(skip_serializing_if = "is_zero_usize")]
+  pub sparse_tensors: usize,
+  #[serde(skip_serializing_if = "Vec::is_empty")]
+  pub quantized_bias_types: Vec<String>,
   pub buckets: Vec<QuantBucket>,
+}
+
+fn is_zero_usize(v: &usize) -> bool {
+  *v == 0
 }
 
 /// Recovered backbone architecture of the primary language model (`tf_lite_prefill_decode`).
@@ -391,6 +417,8 @@ pub struct MixerBlock {
   pub qk_norm: bool,
   pub v_norm: bool,
   pub output_gate: bool,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub attention_scale: Option<f64>,
   #[serde(skip_serializing_if = "Vec::is_empty")]
   pub norms: Vec<NormInfo>,
   #[serde(skip_serializing_if = "Option::is_none")]
@@ -456,6 +484,8 @@ pub struct FfnBlock {
   pub fused: bool,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub intermediate_size: Option<usize>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub gelu_approximate: Option<bool>,
   #[serde(skip_serializing_if = "Vec::is_empty")]
   pub norms: Vec<NormInfo>,
   #[serde(skip_serializing_if = "Option::is_none")]
@@ -587,10 +617,16 @@ pub fn analyze_architecture(dag: &ContainerDag) -> ArchitectureReport {
   let llm_metadata = dag.llm_metadata.as_ref().map(|m| ArchLlmMetadataSummary {
     model_type: m.model_type.clone(),
     max_num_tokens: m.max_num_tokens,
+    start_token: m.start_token.clone(),
+    stop_tokens: m.stop_tokens.clone(),
+    pad_token: m.pad_token.clone(),
     supports_thinking: m.supports_thinking,
     supports_function_calling: m.supports_function_calling,
     min_runtime_version: m.min_runtime_version.clone(),
     channels: m.channels.clone(),
+    prompt_templates: m.prompt_templates.clone(),
+    tool_call_config: m.tool_call_config.clone(),
+    legacy_tool_call: m.legacy_tool_call.clone(),
     multimodal: m.multimodal.clone(),
   });
 
@@ -628,6 +664,7 @@ pub fn analyze_architecture(dag: &ContainerDag) -> ArchitectureReport {
     format_version: dag.format_version,
     file_size: dag.file_size,
     llm_metadata,
+    tokenizer: dag.tokenizer.clone(),
     pipeline,
     language_model,
     vision_encoder,
@@ -659,6 +696,7 @@ pub fn analyze_standalone_model(model: &ModelDag) -> ArchitectureReport {
     },
     file_size: 0,
     llm_metadata: None,
+    tokenizer: None,
     pipeline: SystemPipeline {
       components,
       edges: Vec::new(),
@@ -812,12 +850,23 @@ fn is_parameter_tensor(tensor: &TensorNode, is_quant_aux: bool) -> bool {
   tensor.shape.len() >= 2 || elems >= 16
 }
 
-fn summarize_model_weights(model: &ModelDag) -> (u64, u64, u64, Vec<QuantBucket>) {
+struct ModelWeightMetrics {
+  total_bytes: u64,
+  total_params: u64,
+  scale_bytes: u64,
+  sparse_tensors: usize,
+  quantized_bias_types: BTreeSet<String>,
+  buckets: Vec<QuantBucket>,
+}
+
+fn summarize_model_weights(model: &ModelDag) -> ModelWeightMetrics {
   let mut seen: HashSet<PhysicalWeightKey> = HashSet::new();
   let mut buckets: BTreeMap<(String, String), (usize, u64, u64)> = BTreeMap::new();
   let mut total_bytes: u64 = 0;
   let mut total_params: u64 = 0;
   let mut scale_bytes: u64 = 0;
+  let mut sparse_tensors: usize = 0;
+  let mut quantized_bias_types: BTreeSet<String> = BTreeSet::new();
 
   for sg in &model.subgraphs {
     let quant_aux = collect_quant_aux_tensors(sg);
@@ -827,6 +876,9 @@ fn summarize_model_weights(model: &ModelDag) -> (u64, u64, u64, Vec<QuantBucket>
       };
       if !seen.insert(key) {
         continue;
+      }
+      if t.sparsity.is_some() {
+        sparse_tensors += 1;
       }
       let bytes = t.storage.size_bytes();
       let is_aux = quant_aux.contains(&t.index);
@@ -845,6 +897,26 @@ fn summarize_model_weights(model: &ModelDag) -> (u64, u64, u64, Vec<QuantBucket>
       entry.1 = entry.1.saturating_add(bytes);
       entry.2 = entry.2.saturating_add(elems);
     }
+
+    for op in &sg.operators {
+      if let Some(qbt) = op
+        .builtin_options
+        .as_ref()
+        .and_then(|v| v.get("quantized_bias_type"))
+        .and_then(serde_json::Value::as_str)
+      {
+        let has_quant_weight = op
+          .inputs
+          .get(1)
+          .copied()
+          .flatten()
+          .and_then(|ti| sg.tensors.get(ti))
+          .is_some_and(|w| w.quantization.is_some() || w.dtype.starts_with("INT"));
+        if has_quant_weight {
+          quantized_bias_types.insert(qbt.to_owned());
+        }
+      }
+    }
   }
 
   let mut list: Vec<QuantBucket> = buckets
@@ -860,7 +932,14 @@ fn summarize_model_weights(model: &ModelDag) -> (u64, u64, u64, Vec<QuantBucket>
     )
     .collect();
   list.sort_by_key(|a| std::cmp::Reverse(a.total_bytes));
-  (total_bytes, total_params, scale_bytes, list)
+  ModelWeightMetrics {
+    total_bytes,
+    total_params,
+    scale_bytes,
+    sparse_tensors,
+    quantized_bias_types,
+    buckets: list,
+  }
 }
 
 fn build_components_and_quant_summary(
@@ -871,13 +950,17 @@ fn build_components_and_quant_summary(
   let mut total_bytes: u64 = 0;
   let mut total_params: u64 = 0;
   let mut scale_bytes: u64 = 0;
+  let mut sparse_tensors: usize = 0;
+  let mut quantized_bias_types: BTreeSet<String> = BTreeSet::new();
 
   for model in models {
-    let (m_bytes, m_params, m_scale, m_buckets) = summarize_model_weights(model);
-    total_bytes = total_bytes.saturating_add(m_bytes);
-    total_params = total_params.saturating_add(m_params);
-    scale_bytes = scale_bytes.saturating_add(m_scale);
-    for b in &m_buckets {
+    let m = summarize_model_weights(model);
+    total_bytes = total_bytes.saturating_add(m.total_bytes);
+    total_params = total_params.saturating_add(m.total_params);
+    scale_bytes = scale_bytes.saturating_add(m.scale_bytes);
+    sparse_tensors += m.sparse_tensors;
+    quantized_bias_types.extend(m.quantized_bias_types);
+    for b in &m.buckets {
       let entry = global_buckets
         .entry((b.dtype.clone(), b.scheme.clone()))
         .or_insert((0, 0, 0));
@@ -896,9 +979,10 @@ fn build_components_and_quant_summary(
         .iter()
         .map(|s| s.signature_key.clone())
         .collect(),
-      weight_bytes: m_bytes,
-      estimated_params: m_params,
-      quantization_buckets: m_buckets,
+      weight_bytes: m.total_bytes,
+      estimated_params: m.total_params,
+      quantization_buckets: m.buckets,
+      metadata: model.metadata.clone(),
     });
   }
 
@@ -922,6 +1006,8 @@ fn build_components_and_quant_summary(
       total_unique_weight_bytes: total_bytes,
       total_estimated_params: total_params,
       quant_scale_bytes: scale_bytes,
+      sparse_tensors,
+      quantized_bias_types: quantized_bias_types.into_iter().collect(),
       buckets,
     },
   )
@@ -1268,6 +1354,7 @@ fn analyze_language_model(
             qk_norm: false,
             v_norm: false,
             output_gate: false,
+            attention_scale: None,
             norms: Vec::new(),
             rope: None,
             kv_cache: None,
@@ -1446,6 +1533,7 @@ fn build_opaque_lm_fallback(
         qk_norm: false,
         v_norm: false,
         output_gate: false,
+        attention_scale: None,
         norms: Vec::new(),
         rope: None,
         kv_cache: None,
@@ -2127,6 +2215,7 @@ fn classify_lm_segment(
         qk_norm: false,
         v_norm: false,
         output_gate: false,
+        attention_scale: None,
         norms: Vec::new(),
         rope: None,
         kv_cache: None,
@@ -2144,6 +2233,7 @@ fn classify_lm_segment(
     op_range: seg.op_range,
     fused: false,
     intermediate_size: None,
+    gelu_approximate: None,
     norms: extract_subblock_norms(sg, seg, &ops),
     moe: None,
     projections: collect_projections(sg, &ops, quant_aux, false),
@@ -2253,6 +2343,7 @@ fn extract_mixer_block(
         qk_norm: false,
         v_norm: false,
         output_gate: gdn.output_gate_type.is_some(),
+        attention_scale: None,
         norms,
         rope: None,
         kv_cache: None,
@@ -2351,6 +2442,7 @@ fn extract_mixer_block(
 
   // Detect Gated Attention output gate: `LOGISTIC -> MUL` applied to attention output before `o_proj`.
   let output_gate = detect_attention_output_gate(sg, ops);
+  let attention_scale = detect_attention_scale(sg, ops);
 
   // Classify attention kind.
   let kind = if sparse_indexer.is_some()
@@ -2381,6 +2473,7 @@ fn extract_mixer_block(
       qk_norm,
       v_norm,
       output_gate,
+      attention_scale,
       norms,
       rope,
       kv_cache,
@@ -2391,6 +2484,56 @@ fn extract_mixer_block(
     },
     produced_kv_tensors,
   )
+}
+
+fn detect_attention_scale(sg: &SubgraphDag, ops: &[&OperatorNode]) -> Option<f64> {
+  // 1. Check composite attributes (`odml.sdpa*` / `odml.scaled_dot_product_attention`).
+  for op in ops {
+    if let Some(comp) = &op.composite
+      && (comp.name.contains("sdpa") || comp.name.contains("attention"))
+      && let Some(s) = attr_f64(comp.attributes.as_ref(), "scale")
+    {
+      return Some(s);
+    }
+  }
+  // 2. Check scalar MUL feeding or consuming a `BATCH_MATMUL` (unfused attention scaling `1/sqrt(d)`).
+  for op in ops {
+    if op.op_name != "MUL" {
+      continue;
+    }
+    let scalar_val = op.inputs.iter().flatten().find_map(|&ti| {
+      let t = sg.tensors.get(ti)?;
+      match t.inline_value.as_ref()? {
+        SmallConstantValue::Float32(v) | SmallConstantValue::Float16(v) if v.len() == 1 => {
+          let x = f64::from(v[0]);
+          (x > 0.01 && x < 0.5).then_some(x)
+        }
+        _ => None,
+      }
+    });
+    let Some(scale) = scalar_val else {
+      continue;
+    };
+    let touches_bmm = op.inputs.iter().flatten().any(|&ti| {
+      sg.tensors
+        .get(ti)
+        .and_then(|t| t.producer_op)
+        .and_then(|pi| sg.operators.get(pi))
+        .is_some_and(|p| p.op_name == "BATCH_MATMUL")
+    }) || op.outputs.iter().flatten().any(|&ti| {
+      sg.tensors.get(ti).is_some_and(|t| {
+        t.consumer_ops.iter().any(|&ci| {
+          sg.operators
+            .get(ci)
+            .is_some_and(|c| c.op_name == "BATCH_MATMUL" || c.op_name == "SOFTMAX")
+        })
+      })
+    });
+    if touches_bmm {
+      return Some(scale);
+    }
+  }
+  None
 }
 
 fn extract_gated_delta_info(
@@ -2814,6 +2957,7 @@ fn extract_ffn_block(
       op_range: seg.op_range,
       fused: true,
       intermediate_size: expert_inter,
+      gelu_approximate: None,
       norms,
       moe: Some(moe),
       projections,
@@ -2845,6 +2989,7 @@ fn extract_ffn_block(
       op_range: seg.op_range,
       fused: true,
       intermediate_size: inter,
+      gelu_approximate: None,
       norms,
       moe: None,
       projections,
@@ -2870,6 +3015,7 @@ fn extract_ffn_block(
       op_range: seg.op_range,
       fused: true,
       intermediate_size: inter,
+      gelu_approximate: None,
       norms,
       moe: None,
       projections,
@@ -2878,6 +3024,12 @@ fn extract_ffn_block(
   }
 
   // Unfused SwiGLU / GeGLU / GELU MLP.
+  let gelu_approximate = ops
+    .iter()
+    .find(|o| o.op_name == "GELU")
+    .and_then(|o| o.builtin_options.as_ref())
+    .and_then(|v| v.get("approximate"))
+    .and_then(serde_json::Value::as_bool);
   let (kind, inter) = if is_unfused_swiglu(sg, ops) {
     (FfnKind::SwiGlu, infer_unfused_mlp_intermediate(sg, ops))
   } else if is_unfused_geglu(sg, ops) {
@@ -2893,6 +3045,7 @@ fn extract_ffn_block(
     op_range: seg.op_range,
     fused: false,
     intermediate_size: inter,
+    gelu_approximate,
     norms,
     moe: None,
     projections,
@@ -3507,8 +3660,18 @@ fn analyze_vision_encoder(
           mlp_dim = infer_unfused_mlp_intermediate(sg, &ops_b);
         }
         if mlp_activation.is_none() {
-          if ops_b.iter().any(|o| o.op_name == "GELU") {
-            mlp_activation = Some("gelu".to_owned());
+          if let Some(gelu_op) = ops_b.iter().find(|o| o.op_name == "GELU") {
+            let label = match gelu_op
+              .builtin_options
+              .as_ref()
+              .and_then(|v| v.get("approximate"))
+              .and_then(serde_json::Value::as_bool)
+            {
+              Some(true) => "gelu(approx)",
+              Some(false) => "gelu(exact)",
+              None => "gelu",
+            };
+            mlp_activation = Some(label.to_owned());
           } else if ops_b.iter().any(|o| o.op_name == "LOGISTIC") {
             mlp_activation = Some("silu".to_owned());
           }
@@ -3554,7 +3717,7 @@ fn analyze_vision_encoder(
   let adapter_section_index = adapter.and_then(|a| a.section_index);
   let adapter_output_shape = adapter.and_then(primary_output_port).map(|(_, _, s)| s);
 
-  let (weight_bytes, estimated_params, _, _) = summarize_model_weights(model);
+  let metrics = summarize_model_weights(model);
 
   Some(VisionEncoderArch {
     section_index: model.section_index,
@@ -3574,8 +3737,8 @@ fn analyze_vision_encoder(
     adapter_section_index,
     adapter_output_shape,
     layers,
-    weight_bytes,
-    estimated_params,
+    weight_bytes: metrics.total_bytes,
+    estimated_params: metrics.total_params,
   })
 }
 
@@ -3654,7 +3817,7 @@ fn analyze_per_layer_embedder(model: &ModelDag) -> PerLayerEmbedderArch {
       .filter(|o| o.op_name == "EMBEDDING_LOOKUP" || o.op_name == "GATHER")
       .count()
   });
-  let (weight_bytes, estimated_params, _, _) = summarize_model_weights(model);
+  let metrics = summarize_model_weights(model);
 
   PerLayerEmbedderArch {
     section_index: model.section_index,
@@ -3663,8 +3826,8 @@ fn analyze_per_layer_embedder(model: &ModelDag) -> PerLayerEmbedderArch {
     output_shape,
     ngram_window,
     num_lookup_tables,
-    weight_bytes,
-    estimated_params,
+    weight_bytes: metrics.total_bytes,
+    estimated_params: metrics.total_params,
   }
 }
 

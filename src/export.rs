@@ -7,11 +7,15 @@ use crate::arch::{
 };
 use crate::container::Sha256CheckStatus;
 use crate::dag::{
-  ContainerDag, EdgeEndpoint, ModelDag, OperatorNode, SubgraphCallKind, SubgraphDag, TensorNode,
-  TensorRole, TensorStorage,
+  ContainerDag, EdgeEndpoint, ModelDag, ModelMetadataEntry, ModelMetadataValue, OperatorNode,
+  SmallConstantValue, SubgraphCallKind, SubgraphDag, TensorNode, TensorRole, TensorStorage,
 };
 use crate::error::ParseError;
 use crate::hf_config::ReconciliationStatus;
+use crate::proto::{
+  LegacyToolCallInfo, MultimodalPreprocessorInfo, PromptTemplatesInfo, TokenSpec,
+};
+use crate::tokenizer::{TokenizerFormat, TokenizerInfo};
 
 /// Options controlling terminal architecture report verbosity.
 #[derive(Debug, Clone, Default)]
@@ -138,6 +142,13 @@ pub fn format_summary_with_options(dag: &ContainerDag, options: &SummaryOptions)
     }
   }
 
+  let resolved_tokens = dag.tokenizer.as_ref().map(|t| &t.resolved_metadata_tokens);
+
+  if let Some(tok) = &dag.tokenizer {
+    let _ = writeln!(&mut out);
+    format_tokenizer_block(&mut out, tok, None);
+  }
+
   if let Some(llm) = &dag.llm_metadata {
     let _ = writeln!(&mut out, "\nLLM Metadata (Section #{}):", llm.section_index);
     if let Some(mt) = &llm.model_type {
@@ -147,14 +158,40 @@ pub fn format_summary_with_options(dag: &ContainerDag, options: &SummaryOptions)
       let _ = writeln!(&mut out, "  max_num_tokens: {max_tok}");
     }
     if let Some(start) = &llm.start_token {
-      let _ = writeln!(&mut out, "  start_token: {start}");
+      let _ = writeln!(
+        &mut out,
+        "  start_token: {}",
+        format_token_spec_resolved(start, resolved_tokens)
+      );
     }
     if !llm.stop_tokens.is_empty() {
-      let stops: Vec<String> = llm.stop_tokens.iter().map(ToString::to_string).collect();
+      let stops: Vec<String> = llm
+        .stop_tokens
+        .iter()
+        .map(|s| format_token_spec_resolved(s, resolved_tokens))
+        .collect();
       let _ = writeln!(&mut out, "  stop_tokens: [{}]", stops.join(", "));
     }
     if let Some(pad) = &llm.pad_token {
-      let _ = writeln!(&mut out, "  pad_token: {pad}");
+      let _ = writeln!(
+        &mut out,
+        "  pad_token: {}",
+        format_token_spec_resolved(pad, resolved_tokens)
+      );
+    }
+    if !llm.suppress_tokens.is_empty() {
+      let sup: Vec<String> = llm
+        .suppress_tokens
+        .iter()
+        .map(|id| match resolved_tokens.and_then(|m| m.get(id)) {
+          Some(txt) => format!("{id} ({txt:?})"),
+          None => id.to_string(),
+        })
+        .collect();
+      let _ = writeln!(&mut out, "  suppress_tokens: [{}]", sup.join(", "));
+    }
+    if let Some(init_v) = llm.kv_cache_init_value {
+      let _ = writeln!(&mut out, "  kv_cache_init_value: {init_v}");
     }
     if let Some(sp) = &llm.sampler_params {
       let _ = writeln!(
@@ -170,6 +207,12 @@ pub fn format_summary_with_options(dag: &ContainerDag, options: &SummaryOptions)
         .map(|c| format!("{} ({:?} .. {:?})", c.channel_name, c.start, c.end))
         .collect();
       let _ = writeln!(&mut out, "  channels: {}", chans.join(", "));
+    }
+    if let Some(pt) = &llm.prompt_templates {
+      format_prompt_templates_block(&mut out, "  ", pt);
+    }
+    if let Some(mm) = &llm.multimodal {
+      format_multimodal_block(&mut out, "  ", mm, resolved_tokens);
     }
     if let Some(v) = llm.supports_thinking {
       let _ = writeln!(&mut out, "  supports_thinking: {v}");
@@ -188,6 +231,9 @@ pub fn format_summary_with_options(dag: &ContainerDag, options: &SummaryOptions)
         tc.fence_end.as_deref().unwrap_or(""),
         tc.syntax_kind.as_deref().unwrap_or("none"),
       );
+    }
+    if let Some(ltc) = &llm.legacy_tool_call {
+      format_legacy_tool_call_line(&mut out, "  ", ltc);
     }
     if let Some(tpl) = &llm.jinja_prompt_template {
       let lines = tpl.lines().count();
@@ -320,6 +366,28 @@ pub fn format_model_summary_with_options(model: &ModelDag, options: &SummaryOpti
   );
   if let Some(desc) = &model.description {
     let _ = writeln!(&mut out, "Description: {desc}");
+  }
+  if !model.metadata.is_empty() {
+    let entries: Vec<String> = model
+      .metadata
+      .iter()
+      .map(format_model_metadata_entry)
+      .collect();
+    let _ = writeln!(
+      &mut out,
+      "Model Metadata ({}): {}",
+      model.metadata.len(),
+      entries.join(" | "),
+    );
+  }
+  let sparse_count: usize = model
+    .subgraphs
+    .iter()
+    .flat_map(|sg| sg.tensors.iter())
+    .filter(|t| t.sparsity.is_some())
+    .count();
+  if sparse_count > 0 {
+    let _ = writeln!(&mut out, "Sparse Tensors: {sparse_count}");
   }
 
   let ws = &model.weight_summary;
@@ -757,17 +825,28 @@ fn emit_subgraph_dot(
     }
 
     if !include_weights {
-      let const_summaries: Vec<String> = op
-        .inputs
-        .iter()
-        .flatten()
-        .filter_map(|&t_idx| sg.tensors.get(t_idx))
-        .filter(|t| t.storage.is_constant())
-        .take(3)
-        .map(compact_weight_tag)
-        .collect();
+      let mut weight_summaries = Vec::new();
+      let mut const_summaries = Vec::new();
+      for &t_idx in op.inputs.iter().flatten() {
+        let Some(t) = sg.tensors.get(t_idx) else {
+          continue;
+        };
+        if !t.storage.is_constant() {
+          continue;
+        }
+        if let Some(val) = &t.inline_value {
+          if const_summaries.len() < 3 {
+            const_summaries.push(format_small_const(val));
+          }
+        } else if weight_summaries.len() < 3 {
+          weight_summaries.push(compact_weight_tag(t));
+        }
+      }
+      if !weight_summaries.is_empty() {
+        label_lines.push(format!("weights: {}", weight_summaries.join(", ")));
+      }
       if !const_summaries.is_empty() {
-        label_lines.push(format!("weights: {}", const_summaries.join(", ")));
+        label_lines.push(format!("consts: {}", const_summaries.join(", ")));
       }
     }
 
@@ -793,8 +872,13 @@ fn emit_subgraph_dot(
       emit_port_node(out, indent, sg.index, tensor, "in");
       emitted_inputs.insert(t_idx);
     } else if include_weights && tensor.storage.is_constant() {
+      let val_line = tensor
+        .inline_value
+        .as_ref()
+        .map(|v| format!("\nval={}", format_small_const(v)))
+        .unwrap_or_default();
       let label = format!(
-        "t{} {}\n{} {}",
+        "t{} {}\n{} {}{val_line}",
         tensor.index,
         tensor.name.as_deref().unwrap_or("const"),
         format_shape(tensor),
@@ -980,6 +1064,15 @@ pub fn format_architecture_report(
     let _ = writeln!(&mut out, "TFLite Standalone Architecture Report");
   }
 
+  let resolved_tokens = report
+    .tokenizer
+    .as_ref()
+    .map(|t| &t.resolved_metadata_tokens);
+  let embedding_vocab = report
+    .language_model
+    .as_ref()
+    .and_then(|lm| lm.dimensions.vocab_size);
+
   if let Some(meta) = &report.llm_metadata {
     let mut parts = Vec::new();
     if let Some(mt) = &meta.model_type {
@@ -1000,28 +1093,53 @@ pub fn format_architecture_report(
     if !parts.is_empty() {
       let _ = writeln!(&mut out, "Metadata: {}", parts.join(" | "));
     }
-    if let Some(mm) = &meta.multimodal {
-      if let Some(v) = &mm.vision {
-        let _ = writeln!(
-          &mut out,
-          "Vision Preprocessor: size={:?}x{:?}, patch={:?}x{:?}, max_patches={:?}, pool={:?}, merge_patches={:?}",
-          v.image_tensor_width,
-          v.image_tensor_height,
-          v.patch_width,
-          v.patch_height,
-          v.max_num_patches,
-          v.pooling_kernel_size,
-          v.merge_patches,
-        );
-      }
-      if let Some(a) = &mm.audio {
-        let _ = writeln!(
-          &mut out,
-          "Audio Preprocessor: sample_rate={:?}Hz, mel_bins={:?}, skip_mel={:?}",
-          a.sample_rate_hz, a.num_mel_bins, a.skip_mel_spectrogram_extraction,
-        );
-      }
+    let mut tok_parts = Vec::new();
+    if let Some(start) = &meta.start_token {
+      tok_parts.push(format!(
+        "start={}",
+        format_token_spec_resolved(start, resolved_tokens)
+      ));
     }
+    if !meta.stop_tokens.is_empty() {
+      let stops: Vec<String> = meta
+        .stop_tokens
+        .iter()
+        .map(|s| format_token_spec_resolved(s, resolved_tokens))
+        .collect();
+      tok_parts.push(format!("stop=[{}]", stops.join(", ")));
+    }
+    if let Some(pad) = &meta.pad_token {
+      tok_parts.push(format!(
+        "pad={}",
+        format_token_spec_resolved(pad, resolved_tokens)
+      ));
+    }
+    if !tok_parts.is_empty() {
+      let _ = writeln!(&mut out, "Control Tokens: {}", tok_parts.join(" | "));
+    }
+    if let Some(pt) = &meta.prompt_templates {
+      format_prompt_templates_block(&mut out, "", pt);
+    }
+    if let Some(tc) = &meta.tool_call_config {
+      let _ = writeln!(
+        &mut out,
+        "Tool Call Config: fence={:?}..{:?}, syntax={}",
+        tc.fence_start.as_deref().unwrap_or(""),
+        tc.fence_end.as_deref().unwrap_or(""),
+        tc.syntax_kind.as_deref().unwrap_or("none"),
+      );
+    }
+    if let Some(ltc) = &meta.legacy_tool_call {
+      format_legacy_tool_call_line(&mut out, "", ltc);
+    }
+    if let Some(mm) = &meta.multimodal {
+      format_multimodal_block(&mut out, "", mm, resolved_tokens);
+    }
+  }
+
+  if let Some(tok) = &report.tokenizer {
+    let _ = writeln!(&mut out);
+    format_tokenizer_block(&mut out, tok, embedding_vocab);
   }
 
   // System Pipeline
@@ -1059,6 +1177,29 @@ pub fn format_architecture_report(
         "    {}.{} -> {}.{}  {} {:?}",
         e.from_component, e.from_port, e.to_component, e.to_port, e.dtype, e.shape,
       );
+    }
+  }
+  let meta_rows: Vec<String> = report
+    .pipeline
+    .components
+    .iter()
+    .filter(|c| !c.metadata.is_empty())
+    .map(|c| {
+      let sec = c
+        .section_index
+        .map_or_else(|| "standalone".to_owned(), |i| format!("#{i}"));
+      let items: Vec<String> = c.metadata.iter().map(format_model_metadata_entry).collect();
+      format!(
+        "    {sec} ({}): {}",
+        c.model_type.as_deref().unwrap_or("model"),
+        items.join(" | ")
+      )
+    })
+    .collect();
+  if !meta_rows.is_empty() {
+    let _ = writeln!(&mut out, "  Component Model.metadata:");
+    for row in meta_rows {
+      let _ = writeln!(&mut out, "{row}");
     }
   }
 
@@ -1272,10 +1413,23 @@ pub fn format_architecture_report(
   );
   let _ = writeln!(
     &mut out,
-    "  Total Unique Weights: {} | Est. Logical Params: {} | Quant Scale Tables: {}",
+    "  Total Unique Weights: {} | Est. Logical Params: {} | Quant Scale Tables: {}{}{}",
     format_bytes(qs.total_unique_weight_bytes),
     format_params(qs.total_estimated_params),
     format_bytes(qs.quant_scale_bytes),
+    if qs.sparse_tensors > 0 {
+      format!(" | Sparse Tensors: {}", qs.sparse_tensors)
+    } else {
+      String::new()
+    },
+    if !qs.quantized_bias_types.is_empty() {
+      format!(
+        " | Quant Bias Types: [{}]",
+        qs.quantized_bias_types.join(", ")
+      )
+    } else {
+      String::new()
+    },
   );
   for b in qs.buckets.iter().take(12) {
     let _ = writeln!(
@@ -1472,6 +1626,356 @@ fn format_ffn_short(f: &FfnBlock) -> String {
         ""
       }
     ),
+  }
+}
+
+fn format_token_spec_resolved(
+  spec: &TokenSpec,
+  resolved: Option<&BTreeMap<i32, String>>,
+) -> String {
+  match spec {
+    TokenSpec::Str(s) => format!("{s:?}"),
+    TokenSpec::Ids(ids) => {
+      let Some(map) = resolved else {
+        return format!("{ids:?}");
+      };
+      let texts: Vec<String> = ids
+        .iter()
+        .filter_map(|id| map.get(id).map(|t| format!("{t:?}")))
+        .collect();
+      if texts.is_empty() {
+        format!("{ids:?}")
+      } else {
+        format!("{ids:?} ({})", texts.join(" + "))
+      }
+    }
+  }
+}
+
+fn format_tokenizer_block(out: &mut String, tok: &TokenizerInfo, embedding_vocab: Option<usize>) {
+  let fmt_label = match tok.format {
+    TokenizerFormat::HfTokenizerZlib => "HF_Tokenizer_Zlib",
+    TokenizerFormat::SpTokenizer => "SP_Tokenizer",
+  };
+  let model_suffix = tok
+    .model_type
+    .as_deref()
+    .map(|m| format!(" | model={m}"))
+    .unwrap_or_default();
+  let _ = writeln!(
+    out,
+    "Tokenizer (Section #{} | {fmt_label}{model_suffix}):",
+    tok.section_index,
+  );
+  let size_str = match tok.uncompressed_bytes {
+    Some(uncomp) => format!(
+      "{} compressed -> {} uncompressed",
+      format_bytes(tok.raw_section_bytes),
+      format_bytes(uncomp)
+    ),
+    None => format_bytes(tok.raw_section_bytes),
+  };
+  let pad_suffix = match embedding_vocab {
+    Some(ev) if ev > tok.total_vocab_size => {
+      format!(" | embedding={ev} (+{} padded)", ev - tok.total_vocab_size)
+    }
+    Some(ev) if ev < tok.total_vocab_size => format!(" | embedding={ev}"),
+    _ => String::new(),
+  };
+  let byte_suffix = if tok.byte_tokens_count > 0 {
+    format!(", byte={}", tok.byte_tokens_count)
+  } else {
+    String::new()
+  };
+  let _ = writeln!(
+    out,
+    "  size: {size_str} | vocab: base={}, added={}, special={}{byte_suffix}, total={}{pad_suffix}",
+    tok.base_vocab_size, tok.added_tokens_count, tok.special_tokens_count, tok.total_vocab_size,
+  );
+
+  let mut named = Vec::new();
+  if let Some(t) = &tok.bos_token {
+    named.push(format!("bos={} ({:?})", t.id, t.content));
+  }
+  if let Some(t) = &tok.eos_token {
+    named.push(format!("eos={} ({:?})", t.id, t.content));
+  }
+  if let Some(t) = &tok.unk_token {
+    named.push(format!("unk={} ({:?})", t.id, t.content));
+  }
+  if let Some(t) = &tok.pad_token {
+    named.push(format!("pad={} ({:?})", t.id, t.content));
+  }
+  if let Some(bf) = tok.byte_fallback {
+    named.push(format!("byte_fallback={bf}"));
+  }
+  if !named.is_empty() {
+    let _ = writeln!(out, "  markers: {}", named.join(", "));
+  }
+
+  if let Some(p) = &tok.pipeline {
+    let mut stages = Vec::new();
+    if let Some(n) = &p.normalizer {
+      stages.push(format!("normalizer={n}"));
+    }
+    if let Some(pt) = &p.pre_tokenizer {
+      stages.push(format!("pre={pt}"));
+    }
+    if let Some(pp) = &p.post_processor {
+      stages.push(format!("post={pp}"));
+    }
+    if let Some(d) = &p.decoder {
+      stages.push(format!("decoder={d}"));
+    }
+    if let Some(adp) = p.add_dummy_prefix {
+      stages.push(format!("add_dummy_prefix={adp}"));
+    }
+    if let Some(rew) = p.remove_extra_whitespaces {
+      stages.push(format!("remove_extra_ws={rew}"));
+    }
+    if !stages.is_empty() {
+      let _ = writeln!(out, "  pipeline: {}", stages.join(" -> "));
+    }
+  }
+
+  if !tok.special_tokens.is_empty() {
+    const PREVIEW_LIMIT: usize = 12;
+    let shown: Vec<String> = tok
+      .special_tokens
+      .iter()
+      .take(PREVIEW_LIMIT)
+      .map(|t| format!("{}:{:?}", t.id, t.content))
+      .collect();
+    let tail = if tok.special_tokens.len() > PREVIEW_LIMIT {
+      format!(", ... (+{} more)", tok.special_tokens.len() - PREVIEW_LIMIT)
+    } else {
+      String::new()
+    };
+    let _ = writeln!(
+      out,
+      "  special_tokens ({}): [{}{tail}]",
+      tok.special_tokens.len(),
+      shown.join(", "),
+    );
+  }
+}
+
+fn format_prompt_templates_block(out: &mut String, indent: &str, pt: &PromptTemplatesInfo) {
+  let mut parts = Vec::new();
+  if let Some(u) = &pt.user {
+    parts.push(format!("user={:?}..{:?}", u.prefix, u.suffix));
+  }
+  if let Some(m) = &pt.model {
+    parts.push(format!("model={:?}..{:?}", m.prefix, m.suffix));
+  }
+  if let Some(s) = &pt.system {
+    parts.push(format!("system={:?}..{:?}", s.prefix, s.suffix));
+  }
+  if !parts.is_empty() {
+    let _ = writeln!(out, "{indent}prompt_templates: {}", parts.join(" | "));
+  }
+}
+
+fn format_legacy_tool_call_line(out: &mut String, indent: &str, ltc: &LegacyToolCallInfo) {
+  let mut parts = Vec::new();
+  if ltc.code_fence_start.is_some() || ltc.code_fence_end.is_some() {
+    parts.push(format!(
+      "fence={:?}..{:?}",
+      ltc.code_fence_start.as_deref().unwrap_or(""),
+      ltc.code_fence_end.as_deref().unwrap_or("")
+    ));
+  }
+  if let Some(s) = &ltc.syntax_type {
+    parts.push(format!("syntax={s}"));
+  }
+  if let Some(e) = ltc.escape_fence_strings {
+    parts.push(format!("escape={e}"));
+  }
+  if let Some(r) = &ltc.tool_code_regex {
+    parts.push(format!("regex={r:?}"));
+  }
+  if ltc.open_quote.is_some() || ltc.close_quote.is_some() {
+    parts.push(format!(
+      "quotes={:?}..{:?}",
+      ltc.open_quote.as_deref().unwrap_or(""),
+      ltc.close_quote.as_deref().unwrap_or("")
+    ));
+  }
+  if let Some(r) = &ltc.function_response_start {
+    parts.push(format!("resp_start={r:?}"));
+  }
+  if let Some(cm) = &ltc.constraint_mode {
+    parts.push(format!("constraint={cm}"));
+  }
+  if !parts.is_empty() {
+    let _ = writeln!(out, "{indent}legacy_tool_call: {}", parts.join(", "));
+  }
+}
+
+fn format_multimodal_block(
+  out: &mut String,
+  indent: &str,
+  mm: &MultimodalPreprocessorInfo,
+  resolved: Option<&BTreeMap<i32, String>>,
+) {
+  if let Some(dr) = &mm.delimiter_regex {
+    let _ = writeln!(out, "{indent}multimodal_delimiter_regex: {dr:?}");
+  }
+  if let Some(v) = &mm.vision {
+    let mut parts = Vec::new();
+    if let (Some(w), Some(h)) = (v.image_tensor_width, v.image_tensor_height) {
+      parts.push(format!("size={w}x{h}"));
+    }
+    if let (Some(pw), Some(ph)) = (v.patch_width, v.patch_height) {
+      parts.push(format!("patch={pw}x{ph}"));
+    }
+    if let Some(mp) = v.max_num_patches {
+      parts.push(format!("max_patches={mp}"));
+    }
+    if let Some(pk) = v.pooling_kernel_size {
+      parts.push(format!("pool={pk}"));
+    }
+    if let Some(mp) = v.merge_patches {
+      parts.push(format!("merge_patches={mp}"));
+    }
+    if !v.normalization_mean.is_empty() {
+      parts.push(format!("mean={:?}", v.normalization_mean));
+    }
+    if !v.normalization_std.is_empty() {
+      parts.push(format!("std={:?}", v.normalization_std));
+    }
+    if let Some(rs) = v.normalization_rescale_factor {
+      parts.push(format!("rescale={rs}"));
+    }
+    if let Some(t) = &v.start_of_image_token {
+      parts.push(format!("start={}", format_token_spec_resolved(t, resolved)));
+    }
+    if let Some(t) = &v.end_of_image_token {
+      parts.push(format!("end={}", format_token_spec_resolved(t, resolved)));
+    }
+    if let Some(r) = &v.image_token_regex {
+      parts.push(format!("regex={r:?}"));
+    }
+    if let Some(p) = &v.image_prefix {
+      parts.push(format!("prefix={p:?}"));
+    }
+    if let Some(s) = &v.image_suffix {
+      parts.push(format!("suffix={s:?}"));
+    }
+    if let Some(ae) = v.add_image_end {
+      parts.push(format!("add_end={ae}"));
+    }
+    if !parts.is_empty() {
+      let _ = writeln!(out, "{indent}vision_preprocessor: {}", parts.join(", "));
+    }
+  }
+  if let Some(a) = &mm.audio {
+    let mut parts = Vec::new();
+    if let Some(sr) = a.sample_rate_hz {
+      parts.push(format!("sample_rate={sr}Hz"));
+    }
+    if let Some(ch) = a.num_channels {
+      parts.push(format!("ch={ch}"));
+    }
+    if let Some(fl) = a.frame_length {
+      parts.push(format!("frame={fl}"));
+    }
+    if let Some(hl) = a.hop_length {
+      parts.push(format!("hop={hl}"));
+    }
+    if let Some(fft) = a.fft_length {
+      parts.push(format!("fft={fft}"));
+    }
+    if let Some(mb) = a.num_mel_bins {
+      parts.push(format!("mel_bins={mb}"));
+    }
+    if a.mel_low_hz.is_some() || a.mel_high_hz.is_some() {
+      parts.push(format!(
+        "mel_hz=[{:?}..{:?}]",
+        a.mel_low_hz.unwrap_or(0.0),
+        a.mel_high_hz.unwrap_or(0.0)
+      ));
+    }
+    if let Some(sm) = a.skip_mel_spectrogram_extraction {
+      parts.push(format!("skip_mel={sm}"));
+    }
+    if let Some(fp) = &a.fft_padding_type {
+      parts.push(format!("fft_pad={fp}"));
+    }
+    if let Some(t) = &a.start_of_audio_token {
+      parts.push(format!("start={}", format_token_spec_resolved(t, resolved)));
+    }
+    if let Some(t) = &a.end_of_audio_token {
+      parts.push(format!("end={}", format_token_spec_resolved(t, resolved)));
+    }
+    if let Some(r) = &a.audio_token_regex {
+      parts.push(format!("regex={r:?}"));
+    }
+    if let Some(ae) = a.add_audio_end {
+      parts.push(format!("add_end={ae}"));
+    }
+    if !parts.is_empty() {
+      let _ = writeln!(out, "{indent}audio_preprocessor: {}", parts.join(", "));
+    }
+  }
+}
+
+fn format_model_metadata_entry(entry: &ModelMetadataEntry) -> String {
+  match &entry.value {
+    Some(ModelMetadataValue::Text { value }) => format!("{}={value:?}", entry.name),
+    Some(ModelMetadataValue::Flexbuffers { value }) => format!("{}={value}", entry.name),
+    Some(ModelMetadataValue::Binary { len, preview_hex }) => {
+      format!("{}=<{len} B, 0x{preview_hex}>", entry.name)
+    }
+    None => format!(
+      "{}=<buf #{}, {} B>",
+      entry.name, entry.buffer_index, entry.size_bytes
+    ),
+  }
+}
+
+fn format_small_const(val: &SmallConstantValue) -> String {
+  const MAX_SHOW: usize = 6;
+  fn join_slice<T: std::fmt::Display>(items: &[T]) -> String {
+    if items.len() == 1 {
+      return items[0].to_string();
+    }
+    let head: Vec<String> = items
+      .iter()
+      .take(MAX_SHOW)
+      .map(ToString::to_string)
+      .collect();
+    if items.len() > MAX_SHOW {
+      format!("[{},..({})]", head.join(","), items.len())
+    } else {
+      format!("[{}]", head.join(","))
+    }
+  }
+  fn fmt_f32(x: f32) -> String {
+    if x.fract() == 0.0 && x.abs() < 1e7 {
+      format!("{x:.1}")
+    } else {
+      format!("{x:.4}")
+    }
+  }
+  match val {
+    SmallConstantValue::Int32(v) => join_slice(v),
+    SmallConstantValue::Int64(v) => join_slice(v),
+    SmallConstantValue::Int8(v) => join_slice(v),
+    SmallConstantValue::UInt8(v) => join_slice(v),
+    SmallConstantValue::Bool(v) => join_slice(v),
+    SmallConstantValue::Float32(v) | SmallConstantValue::Float16(v) => {
+      if v.len() == 1 {
+        fmt_f32(v[0])
+      } else {
+        let head: Vec<String> = v.iter().take(MAX_SHOW).map(|&x| fmt_f32(x)).collect();
+        if v.len() > MAX_SHOW {
+          format!("[{},..({})]", head.join(","), v.len())
+        } else {
+          format!("[{}]", head.join(","))
+        }
+      }
+    }
   }
 }
 
@@ -2199,5 +2703,54 @@ mod tests {
       },
     );
     assert!(matches!(res, Err(ParseError::Selection(_))));
+  }
+
+  #[test]
+  fn formats_tokenizer_resolved_tokens_metadata_and_dot_inline_constants() {
+    let mut resolved = BTreeMap::new();
+    resolved.insert(248_046, "<|im_end|>".to_owned());
+    let tok = TokenizerInfo {
+      section_index: 0,
+      format: TokenizerFormat::HfTokenizerZlib,
+      raw_section_bytes: 4_000_000,
+      uncompressed_bytes: Some(20_000_000),
+      model_type: Some("BPE".to_owned()),
+      base_vocab_size: 248_044,
+      added_tokens_count: 33,
+      special_tokens_count: 27,
+      byte_tokens_count: 0,
+      total_vocab_size: 248_077,
+      byte_fallback: None,
+      unk_token: None,
+      bos_token: None,
+      eos_token: None,
+      pad_token: None,
+      pipeline: None,
+      special_tokens: vec![crate::tokenizer::TokenizerSpecialToken {
+        id: 248_046,
+        content: "<|im_end|>".to_owned(),
+        kind: "special".to_owned(),
+      }],
+      resolved_metadata_tokens: resolved.clone(),
+    };
+    assert_eq!(
+      format_token_spec_resolved(&TokenSpec::Ids(vec![248_046]), Some(&resolved)),
+      "[248046] (\"<|im_end|>\")"
+    );
+
+    let mut tok_out = String::new();
+    format_tokenizer_block(&mut tok_out, &tok, Some(248_320));
+    assert!(tok_out.contains("HF_Tokenizer_Zlib | model=BPE"));
+    assert!(tok_out.contains("total=248077 | embedding=248320 (+243 padded)"));
+    assert!(tok_out.contains("248046:\"<|im_end|>\""));
+
+    assert_eq!(
+      format_small_const(&SmallConstantValue::Int32(vec![1, 16, 1, 128])),
+      "[1,16,1,128]"
+    );
+    assert_eq!(
+      format_small_const(&SmallConstantValue::Float32(vec![0.088_388_35])),
+      "0.0884"
+    );
   }
 }

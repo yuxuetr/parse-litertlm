@@ -263,6 +263,45 @@ pub fn reconcile_config(report: &ArchitectureReport, cfg: &HfModelConfig) -> Con
     reconcile_text_backbone(lm, &cfg.text, &mut items);
   }
 
+  if let Some(tok) = &report.tokenizer {
+    let emb_vocab = report
+      .language_model
+      .as_ref()
+      .and_then(|lm| lm.dimensions.vocab_size);
+    let (val, note) = match emb_vocab {
+      Some(ev) if ev > tok.total_vocab_size => (
+        format!(
+          "{} (embedding={}, +{} padded slots)",
+          tok.total_vocab_size,
+          ev,
+          ev - tok.total_vocab_size
+        ),
+        "bundled tokenizer vocabulary is padded to hardware-aligned embedding/lm_head size",
+      ),
+      Some(ev) if ev < tok.total_vocab_size => (
+        format!("{} (embedding={})", tok.total_vocab_size, ev),
+        "bundled tokenizer vocabulary exceeds model embedding matrix rows",
+      ),
+      _ => (
+        format!(
+          "{} (base={}, added={}, special={})",
+          tok.total_vocab_size,
+          tok.base_vocab_size,
+          tok.added_tokens_count,
+          tok.special_tokens_count
+        ),
+        "bundled tokenizer vocabulary decoded from container",
+      ),
+    };
+    items.push(ReconciliationItem {
+      field: "binary.tokenizer_vocab".to_owned(),
+      status: ReconciliationStatus::BinaryOnly,
+      binary_value: Some(val),
+      config_value: None,
+      note: Some(note.to_owned()),
+    });
+  }
+
   if let (Some(vis_bin), Some(vis_cfg)) = (&report.vision_encoder, &cfg.vision) {
     compare_opt_usize(
       &mut items,
@@ -984,6 +1023,26 @@ mod tests {
       },
       file_size: 1000,
       llm_metadata: None,
+      tokenizer: Some(crate::tokenizer::TokenizerInfo {
+        section_index: 0,
+        format: crate::tokenizer::TokenizerFormat::HfTokenizerZlib,
+        raw_section_bytes: 1024,
+        uncompressed_bytes: Some(4096),
+        model_type: Some("BPE".to_owned()),
+        base_vocab_size: 248_044,
+        added_tokens_count: 33,
+        special_tokens_count: 27,
+        byte_tokens_count: 0,
+        total_vocab_size: 248_077,
+        byte_fallback: None,
+        unk_token: None,
+        bos_token: None,
+        eos_token: None,
+        pad_token: None,
+        pipeline: None,
+        special_tokens: Vec::new(),
+        resolved_metadata_tokens: std::collections::BTreeMap::new(),
+      }),
       pipeline: SystemPipeline {
         components: Vec::new(),
         edges: Vec::new(),
@@ -1032,6 +1091,7 @@ mod tests {
               qk_norm: false,
               v_norm: false,
               output_gate: true,
+              attention_scale: None,
               norms: vec![NormInfo {
                 kind: NormKind::RmsNorm,
                 epsilon: Some(9.999_999_974_752_427e-7),
@@ -1059,6 +1119,7 @@ mod tests {
               op_range: (5, 10),
               fused: true,
               intermediate_size: Some(512),
+              gelu_approximate: None,
               norms: Vec::new(),
               moe: Some(crate::arch::MoeInfo {
                 num_experts: Some(256),
@@ -1094,6 +1155,7 @@ mod tests {
               qk_norm: true,
               v_norm: false,
               output_gate: true,
+              attention_scale: None,
               norms: Vec::new(),
               rope: Some(RopeInfo {
                 fused: true,
@@ -1174,7 +1236,7 @@ mod tests {
         .map(|i| i.status),
       Some(ReconciliationStatus::Divergence)
     );
-    // Binary-only 4-stream hyper-connection discovery must be surfaced.
+    // Binary-only 4-stream hyper-connection discovery and tokenizer vocab padding must be surfaced.
     assert_eq!(
       rec
         .items
@@ -1182,6 +1244,18 @@ mod tests {
         .find(|i| i.field == "binary.residual_streams")
         .map(|i| i.status),
       Some(ReconciliationStatus::BinaryOnly)
+    );
+    let tok_item = rec
+      .items
+      .iter()
+      .find(|i| i.field == "binary.tokenizer_vocab")
+      .expect("tokenizer vocab item");
+    assert_eq!(tok_item.status, ReconciliationStatus::BinaryOnly);
+    assert!(
+      tok_item
+        .binary_value
+        .as_deref()
+        .is_some_and(|v| v.contains("+243 padded slots"))
     );
   }
 }

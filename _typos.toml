@@ -8,6 +8,7 @@ subgraphs = "subgraphs"
 blockwise = "blockwise"
 stablehlo = "stablehlo"
 ratatui = "ratatui"
+flate = "flate"
 
 [files]
 extend-exclude = [
