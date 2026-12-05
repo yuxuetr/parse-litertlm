@@ -113,7 +113,24 @@ v0.2 adds a **Layer-4 semantic architecture recovery layer** on top of the lossl
 
 ---
 
-## 5. Verification & Testing Strategy
+## 5. v0.3 100% Non-Weight Metadata, Op Topology & Quantization Completeness
+
+v0.3 closes every remaining metadata/topology/quantization gap in the `.litertlm` and inner `.tflite` binary specifications while preserving zero-copy behavior (never paging large model weight buffers into RAM/JSON):
+
+- **Tokenizer Decoding (`src/tokenizer.rs`)**:
+  - `HF_Tokenizer_Zlib`: validates the 8-byte `u64` LE uncompressed size prefix (with fallback to raw zlib), decompresses via pure-Rust `flate2` (`rust_backend`, zero C/zlib dependency) with a strict decompressed size cap, and extracts model type (`BPE`/`WordPiece`/`Unigram`), base/added/special/total vocab counts, special token table, and normalizer/pre-tokenizer/post-processor/decoder pipeline types.
+  - `SP_Tokenizer`: pure-Rust `prost` decoder for SentencePiece `ModelProto` extracting model type, vocab size, `byte_fallback`, BOS/EOS/UNK/PAD IDs & strings, normalizer spec, and control/special pieces.
+  - Cross-resolves `LlmMetadata.start_token` / `stop_tokens` / `pad_token` numeric IDs to readable token text and surfaces embedding vocab padding deltas (`embedding_vocab - tokenizer_vocab`).
+- **100% TFLite Structural & Quantization Coverage (`src/dag.rs`, `src/tflite.rs`)**:
+  - Decodes all 80 non-empty `BuiltinOptions` and `BuiltinOptions2` tables in `schemas/tflite_schema.fbs` (including `FullyConnectedOptions.quantized_bias_type`/`quant_spec`, `Conv2DOptions`/`TransposeConvOptions.quantized_bias_type`, `GeluOptions.approximate`, `CastOptions`, `ReducerOptions.keep_dims`, `AddOptions`/`SubOptions.pot_scale_int16`, `FakeQuantOptions`, and all StableHLO op options).
+  - Extracts `Model.metadata` entries (name, buffer index, size, UTF-8/FlexBuffers/hex preview), `QuantizationParameters` `min`/`max`, `Tensor.sparsity` (`SparsityParameters`), and `Tensor.variant_tensors`.
+  - Extracts tiny inline control constants (`TensorStorage::Inline`, `<= 16` elements, `<= 64` bytes, non-weight) such as `RESHAPE` targets, `SLICE` begin/size, `TOPK_V2` `k`, and scalar attention scales so op topology and DOT diagrams display exact runtime control parameters without touching weights.
+- **Complete `LlmModelType` Coverage (`src/proto.rs`)**:
+  - Decodes remaining audio/image delimiter & Mel parameters on `GenericModel` plus legacy tool-calling fence/regex/constraint fields across `FunctionGemma`, `Gemma4`, `Qwen3`, `Qwen2p5`, `Lfm2`, and `MiniCPM5`.
+
+---
+
+## 6. Verification & Testing Strategy
 
 - **Unit & Integration Tests (synthetic binary fixtures)**:
   - Programmatically construct genuine FlatBuffers binary `.litertlm` files using `flatbuffers::FlatBufferBuilder` and `flexbuffers::Builder`, covering:

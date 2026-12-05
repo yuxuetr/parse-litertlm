@@ -19,3 +19,12 @@
 - [x] **Task 12** *(DONE)*: Implement offline HuggingFace `config.json` parser and tri-state field reconciliation (`src/hf_config.rs`) with unit tests
 - [x] **Task 13** *(DONE)*: Add `parse-litertlm arch` subcommand, architecture text/DOT exporters (`dot --level arch` and `dot --layer <N>`), and update `README.md`
 - [x] **Task 14** *(DONE)*: Verify end-to-end against `Qwen3-0.6B`, `Nanbeige4.1-3B`, `Qwen4-35B-A3B` (and synthetic Gemma + `config.json` fixtures) and pass all quality gates (`fmt`, `clippy`, `nextest`, `typos`, `deny`, 0 `unwrap`/`expect`)
+
+## v0.3: 100% Non-Weight Metadata, Op Topology & Quantization Completeness
+
+- [x] **Task 15** *(DONE)*: Update `docs/design.md` and `TODOs.md` for v0.3 completeness scope
+- [ ] **Task 16** *(TODO)*: Implement pure-Rust `HF_Tokenizer_Zlib` (`flate2` `rust_backend`) and `SP_Tokenizer` (`prost` SentencePiece `ModelProto`) decoders (`src/tokenizer.rs`) with unit tests
+- [ ] **Task 17** *(TODO)*: Decode all 80 non-empty TFLite `BuiltinOptions`/`BuiltinOptions2` tables, `Model.metadata`, `QuantizationParameters` min/max, `Tensor.sparsity`, `Tensor.variant_tensors`, and tiny inline control constants (`<= 16` elems / `<= 64B`) in `src/dag.rs` and `src/tflite.rs` with unit tests
+- [ ] **Task 18** *(TODO)*: Decode remaining `LlmModelType` audio/delimiter and legacy tool-call fields in `src/proto.rs` with unit tests
+- [ ] **Task 19** *(TODO)*: Integrate tokenizer summary, resolved token text, `Model.metadata`, prompt templates, multimodal preprocessors, and inline control constants into `arch`, `inspect`, `dot`, `hf_config`, and `README.md`
+- [ ] **Task 20** *(TODO)*: Verify 100% coverage on `Qwen3-0.6B`, `Nanbeige4.1-3B`, and `Qwen4-35B-A3B`, pass all quality gates (`fmt`, `clippy`, `nextest`, `typos`, `deny`, 0 `unwrap`/`expect`), and reinstall `parse-litertlm` binary
