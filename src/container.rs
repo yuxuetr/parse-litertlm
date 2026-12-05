@@ -194,6 +194,23 @@ pub struct SectionInfo {
   pub attributes: BTreeMap<String, MetadataValue>,
 }
 
+impl SectionInfo {
+  /// Returns non-standard section attributes (excluding `model_type`, `backend_constraint`, and `sha256`).
+  pub fn extra_attributes(&self) -> BTreeMap<String, MetadataValue> {
+    self
+      .attributes
+      .iter()
+      .filter(|(k, _)| {
+        !matches!(
+          k.as_str(),
+          "model_type" | "backend_constraint" | SECTION_SHA256_KEY
+        )
+      })
+      .map(|(k, v)| (k.clone(), v.clone()))
+      .collect()
+  }
+}
+
 /// Parsed outer header and section directory of a `.litertlm` container.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ContainerHeader {

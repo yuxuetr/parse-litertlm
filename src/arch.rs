@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
 use serde::Serialize;
 
-use crate::container::FormatVersion;
+use crate::container::{FormatVersion, MetadataValue, SectionInfo};
 use crate::dag::{
   ContainerDag, DecodedCustomOptions, ModelDag, ModelMetadataEntry, OperatorNode,
   QuantizationDetailsInfo, SmallConstantValue, SubgraphDag, TensorNode, TensorRole, TensorStorage,
@@ -127,6 +127,8 @@ pub struct ComponentSummary {
   pub weight_bytes: u64,
   pub estimated_params: u64,
   pub quantization_buckets: Vec<QuantBucket>,
+  #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+  pub section_attributes: BTreeMap<String, MetadataValue>,
   #[serde(skip_serializing_if = "Vec::is_empty")]
   pub metadata: Vec<ModelMetadataEntry>,
 }
@@ -630,7 +632,8 @@ pub fn analyze_architecture(dag: &ContainerDag) -> ArchitectureReport {
     multimodal: m.multimodal.clone(),
   });
 
-  let (components, quantization_summary) = build_components_and_quant_summary(&dag.models);
+  let (components, quantization_summary) =
+    build_components_and_quant_summary(&dag.models, &dag.sections);
   let pipeline_edges = infer_pipeline_edges(&dag.models);
   let pipeline = SystemPipeline {
     components,
@@ -677,7 +680,7 @@ pub fn analyze_architecture(dag: &ContainerDag) -> ArchitectureReport {
 /// Analyzes a standalone TFLite [`ModelDag`] (without an outer `.litertlm` container).
 pub fn analyze_standalone_model(model: &ModelDag) -> ArchitectureReport {
   let (components, quantization_summary) =
-    build_components_and_quant_summary(std::slice::from_ref(model));
+    build_components_and_quant_summary(std::slice::from_ref(model), &[]);
   let language_model = analyze_language_model(model, None);
   let vision_encoder = if language_model
     .as_ref()
@@ -944,6 +947,7 @@ fn summarize_model_weights(model: &ModelDag) -> ModelWeightMetrics {
 
 fn build_components_and_quant_summary(
   models: &[ModelDag],
+  sections: &[SectionInfo],
 ) -> (Vec<ComponentSummary>, QuantizationSummary) {
   let mut components = Vec::with_capacity(models.len());
   let mut global_buckets: BTreeMap<(String, String), (usize, u64, u64)> = BTreeMap::new();
@@ -969,6 +973,11 @@ fn build_components_and_quant_summary(
       entry.2 = entry.2.saturating_add(b.logical_elements);
     }
 
+    let section_attributes = model
+      .section_index
+      .and_then(|idx| sections.iter().find(|s| s.index == idx))
+      .map_or_else(BTreeMap::new, SectionInfo::extra_attributes);
+
     components.push(ComponentSummary {
       section_index: model.section_index,
       model_type: model.model_type.clone(),
@@ -982,6 +991,7 @@ fn build_components_and_quant_summary(
       weight_bytes: m.total_bytes,
       estimated_params: m.total_params,
       quantization_buckets: m.buckets,
+      section_attributes,
       metadata: model.metadata.clone(),
     });
   }

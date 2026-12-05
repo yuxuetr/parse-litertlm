@@ -5,7 +5,7 @@ use crate::arch::{
   ArchitectureReport, FfnBlock, FfnKind, InterLayerKind, MixerBlock, MixerKind, NormPlacement,
   ResidualStreamKind, TransformerLayerArch,
 };
-use crate::container::Sha256CheckStatus;
+use crate::container::{MetadataValue, Sha256CheckStatus};
 use crate::dag::{
   ContainerDag, EdgeEndpoint, ModelDag, ModelMetadataEntry, ModelMetadataValue, OperatorNode,
   SmallConstantValue, SubgraphCallKind, SubgraphDag, TensorNode, TensorRole, TensorStorage,
@@ -79,25 +79,61 @@ pub fn format_summary_with_options(dag: &ContainerDag, options: &SummaryOptions)
   }
 
   let _ = writeln!(&mut out, "\nSections ({}):", dag.sections.len());
-  let _ = writeln!(
-    &mut out,
-    "  {:<4} {:<24} {:<26} {:<10} {:>12}  Offset Range",
-    "Idx", "Type", "Model Type", "Backend", "Size"
-  );
-  for sec in &dag.sections {
-    let model_type = sec.model_type.as_deref().unwrap_or("-");
-    let backend = sec.backend_constraint.as_deref().unwrap_or("-");
+  let section_extras: Vec<String> = dag
+    .sections
+    .iter()
+    .map(|sec| format_extra_attrs(&sec.extra_attributes()))
+    .collect();
+  let any_section_extras = section_extras.iter().any(|s| !s.is_empty());
+  let range_strings: Vec<String> = dag
+    .sections
+    .iter()
+    .map(|sec| format!("[{}..{})", sec.begin_offset, sec.end_offset))
+    .collect();
+  let range_width = range_strings
+    .iter()
+    .map(String::len)
+    .max()
+    .unwrap_or(12)
+    .max("Offset Range".len());
+  if any_section_extras {
     let _ = writeln!(
       &mut out,
-      "  {:<4} {:<24} {:<26} {:<10} {:>12}  [{}..{})",
-      sec.index,
-      sec.data_type.to_string(),
-      model_type,
-      backend,
-      format_bytes(sec.size_bytes),
-      sec.begin_offset,
-      sec.end_offset,
+      "  {:<4} {:<24} {:<26} {:<10} {:>12}  {:<range_width$}  Attributes",
+      "Idx", "Type", "Model Type", "Backend", "Size", "Offset Range",
     );
+  } else {
+    let _ = writeln!(
+      &mut out,
+      "  {:<4} {:<24} {:<26} {:<10} {:>12}  Offset Range",
+      "Idx", "Type", "Model Type", "Backend", "Size"
+    );
+  }
+  for ((sec, range), extra) in dag.sections.iter().zip(&range_strings).zip(&section_extras) {
+    let model_type = sec.model_type.as_deref().unwrap_or("-");
+    let backend = sec.backend_constraint.as_deref().unwrap_or("-");
+    if extra.is_empty() {
+      let _ = writeln!(
+        &mut out,
+        "  {:<4} {:<24} {:<26} {:<10} {:>12}  {range}",
+        sec.index,
+        sec.data_type.to_string(),
+        model_type,
+        backend,
+        format_bytes(sec.size_bytes),
+      );
+    } else {
+      let _ = writeln!(
+        &mut out,
+        "  {:<4} {:<24} {:<26} {:<10} {:>12}  {:<range_width$}  {extra}",
+        sec.index,
+        sec.data_type.to_string(),
+        model_type,
+        backend,
+        format_bytes(sec.size_bytes),
+        range,
+      );
+    }
   }
 
   if let Some(checks) = &dag.sha256_checks {
@@ -1148,26 +1184,72 @@ pub fn format_architecture_report(
     "\nSystem Pipeline ({} components):",
     report.pipeline.components.len()
   );
-  let _ = writeln!(
-    &mut out,
-    "  {:<5} {:<26} {:<18} {:<8} {:>11} {:>10}  Signatures",
-    "Sec", "Model Type", "Role", "Backend", "Weights", "Est.Param"
-  );
-  for comp in &report.pipeline.components {
+  let comp_sigs: Vec<String> = report
+    .pipeline
+    .components
+    .iter()
+    .map(|c| c.signatures.join(", "))
+    .collect();
+  let comp_extras: Vec<String> = report
+    .pipeline
+    .components
+    .iter()
+    .map(|c| format_extra_attrs(&c.section_attributes))
+    .collect();
+  let any_comp_extras = comp_extras.iter().any(|s| !s.is_empty());
+  let sig_width = comp_sigs
+    .iter()
+    .map(String::len)
+    .max()
+    .unwrap_or(10)
+    .max("Signatures".len());
+  if any_comp_extras {
+    let _ = writeln!(
+      &mut out,
+      "  {:<5} {:<26} {:<18} {:<8} {:>11} {:>10}  {:<sig_width$}  Attributes",
+      "Sec", "Model Type", "Role", "Backend", "Weights", "Est.Param", "Signatures",
+    );
+  } else {
+    let _ = writeln!(
+      &mut out,
+      "  {:<5} {:<26} {:<18} {:<8} {:>11} {:>10}  Signatures",
+      "Sec", "Model Type", "Role", "Backend", "Weights", "Est.Param"
+    );
+  }
+  for ((comp, sigs), extra) in report
+    .pipeline
+    .components
+    .iter()
+    .zip(&comp_sigs)
+    .zip(&comp_extras)
+  {
     let sec = comp
       .section_index
       .map_or_else(|| "-".to_owned(), |i| format!("#{i}"));
-    let _ = writeln!(
-      &mut out,
-      "  {:<5} {:<26} {:<18} {:<8} {:>11} {:>10}  {}",
-      sec,
-      comp.model_type.as_deref().unwrap_or("standalone"),
-      format!("{:?}", comp.role),
-      comp.backend_constraint.as_deref().unwrap_or("-"),
-      format_bytes(comp.weight_bytes),
-      format_params(comp.estimated_params),
-      comp.signatures.join(", "),
-    );
+    if extra.is_empty() {
+      let _ = writeln!(
+        &mut out,
+        "  {:<5} {:<26} {:<18} {:<8} {:>11} {:>10}  {sigs}",
+        sec,
+        comp.model_type.as_deref().unwrap_or("standalone"),
+        format!("{:?}", comp.role),
+        comp.backend_constraint.as_deref().unwrap_or("-"),
+        format_bytes(comp.weight_bytes),
+        format_params(comp.estimated_params),
+      );
+    } else {
+      let _ = writeln!(
+        &mut out,
+        "  {:<5} {:<26} {:<18} {:<8} {:>11} {:>10}  {:<sig_width$}  {extra}",
+        sec,
+        comp.model_type.as_deref().unwrap_or("standalone"),
+        format!("{:?}", comp.role),
+        comp.backend_constraint.as_deref().unwrap_or("-"),
+        format_bytes(comp.weight_bytes),
+        format_params(comp.estimated_params),
+        sigs,
+      );
+    }
   }
   if !report.pipeline.edges.is_empty() {
     let _ = writeln!(&mut out, "  Inferred Dataflow:");
@@ -1927,6 +2009,14 @@ fn format_multimodal_block(
   }
 }
 
+fn format_extra_attrs(attrs: &BTreeMap<String, MetadataValue>) -> String {
+  attrs
+    .iter()
+    .map(|(k, v)| format!("{k}={v}"))
+    .collect::<Vec<_>>()
+    .join(", ")
+}
+
 fn format_model_metadata_entry(entry: &ModelMetadataEntry) -> String {
   match &entry.value {
     Some(ModelMetadataValue::Text { value }) => format!("{}={value:?}", entry.name),
@@ -2546,6 +2636,7 @@ mod tests {
     let s0_items = vec![
       kv(&mut fbb, "model_type", "tf_lite_prefill_decode"),
       kv(&mut fbb, "backend_constraint", "gpu"),
+      kv(&mut fbb, "prefer_activation_type", "float16"),
       kv(&mut fbb, "sha256", &model_hash),
     ];
     let s0_items_vec = fbb.create_vector(&s0_items);
@@ -2640,7 +2731,19 @@ mod tests {
     // Summary check (grouped default + verbose --all-subgraphs mode).
     let summary = format_summary(&dag);
     assert!(summary.contains("LiteRT-LM Container v1.9.0"));
+    assert!(summary.contains("prefer_activation_type=float16"));
     assert!(summary.contains("TFLiteWeights"));
+
+    let arch_report = crate::arch::analyze_architecture(&dag);
+    assert_eq!(
+      arch_report.pipeline.components[0]
+        .section_attributes
+        .get("prefer_activation_type")
+        .and_then(MetadataValue::as_str),
+      Some("float16")
+    );
+    let arch_text = format_architecture_report(&arch_report, &ArchSummaryOptions::default());
+    assert!(arch_text.contains("prefer_activation_type=float16"));
     assert!(summary.contains("STABLEHLO_COMPOSITE:odml.sdpa"));
     assert!(summary.contains("CUSTOM:moe"));
     assert!(summary.contains("sg#0 (decode) -> [CompositeDecomposition (odml.sdpa)] x1"));

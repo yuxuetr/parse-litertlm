@@ -34,6 +34,6 @@
 Verified against `litert-lm-peek`, `litert-lm describe`, and raw protobuf bytes (`protoc --decode_raw`) on `qwen4-35b-a3b.litertlm`:
 
 - [x] **Task 21** *(DONE)*: Add `LlmModelType::Qwen4` (oneof tag `14`, fields `start/end_of_image_token`, `patch_width`, `patch_height`, `max_num_patches`, `pooling_kernel_size`, `temporal_patch_size`) in `src/proto.rs` and expose `temporal_patch_size` / video modality in `VisionPreprocessorInfo`, `inspect`, `arch`, and `dag` JSON
-- [ ] **Task 22** *(TODO)*: Display non-standard section attributes (especially `prefer_activation_type`, e.g., `float16` on `tf_lite_prefill_decode`) in `parse-litertlm inspect` and `parse-litertlm arch` terminal tables
+- [x] **Task 22** *(DONE)*: Display non-standard section attributes (especially `prefer_activation_type`, e.g., `float16` on `tf_lite_prefill_decode`) in `parse-litertlm inspect` and `parse-litertlm arch` terminal tables
 - [ ] **Task 23** *(TODO)*: Clarify tokenizer token-list heading in `src/export.rs` (currently prints `special_tokens (33)` while summary says `added=33, special=27`, because 6 FIM/repo tokens have `special=false`)
 - [ ] **Task 24** *(TODO)*: Surface `sampler_params` (`TOP_P`/`k`/`p`/`temperature`) in `parse-litertlm arch` report and `arch --json` output for parity with `inspect`, `litert-lm-peek`, and `litert-lm describe`
