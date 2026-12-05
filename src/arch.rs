@@ -10,7 +10,7 @@ use crate::dag::{
 use crate::hf_config::ConfigReconciliation;
 use crate::proto::{
   AttentionMaskSettingsInfo, ChannelInfo, LegacyToolCallInfo, MultimodalPreprocessorInfo,
-  PromptTemplatesInfo, StateBufferType, TokenSpec, ToolCallConfigInfo,
+  PromptTemplatesInfo, SamplerParamsInfo, StateBufferType, TokenSpec, ToolCallConfigInfo,
 };
 use crate::tokenizer::TokenizerInfo;
 
@@ -48,6 +48,8 @@ pub struct ArchLlmMetadataSummary {
   pub stop_tokens: Vec<TokenSpec>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub pad_token: Option<TokenSpec>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub sampler_params: Option<SamplerParamsInfo>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub supports_thinking: Option<bool>,
   #[serde(skip_serializing_if = "Option::is_none")]
@@ -622,6 +624,7 @@ pub fn analyze_architecture(dag: &ContainerDag) -> ArchitectureReport {
     start_token: m.start_token.clone(),
     stop_tokens: m.stop_tokens.clone(),
     pad_token: m.pad_token.clone(),
+    sampler_params: m.sampler_params.clone(),
     supports_thinking: m.supports_thinking,
     supports_function_calling: m.supports_function_calling,
     min_runtime_version: m.min_runtime_version.clone(),

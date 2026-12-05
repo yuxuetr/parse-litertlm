@@ -13,7 +13,7 @@ use crate::dag::{
 use crate::error::ParseError;
 use crate::hf_config::ReconciliationStatus;
 use crate::proto::{
-  LegacyToolCallInfo, MultimodalPreprocessorInfo, PromptTemplatesInfo, TokenSpec,
+  LegacyToolCallInfo, MultimodalPreprocessorInfo, PromptTemplatesInfo, SamplerParamsInfo, TokenSpec,
 };
 use crate::tokenizer::{TokenizerFormat, TokenizerInfo};
 
@@ -230,11 +230,7 @@ pub fn format_summary_with_options(dag: &ContainerDag, options: &SummaryOptions)
       let _ = writeln!(&mut out, "  kv_cache_init_value: {init_v}");
     }
     if let Some(sp) = &llm.sampler_params {
-      let _ = writeln!(
-        &mut out,
-        "  sampler_params: type={}, k={}, p={}, temperature={}, backend={}",
-        sp.sampler_type, sp.k, sp.p, sp.temperature, sp.backend,
-      );
+      let _ = writeln!(&mut out, "  sampler_params: {}", format_sampler_params(sp));
     }
     if !llm.channels.is_empty() {
       let chans: Vec<String> = llm
@@ -1153,6 +1149,9 @@ pub fn format_architecture_report(
     if !tok_parts.is_empty() {
       let _ = writeln!(&mut out, "Control Tokens: {}", tok_parts.join(" | "));
     }
+    if let Some(sp) = &meta.sampler_params {
+      let _ = writeln!(&mut out, "Sampler: {}", format_sampler_params(sp));
+    }
     if let Some(pt) = &meta.prompt_templates {
       format_prompt_templates_block(&mut out, "", pt);
     }
@@ -1866,6 +1865,25 @@ fn format_tokenizer_block(out: &mut String, tok: &TokenizerInfo, embedding_vocab
     };
     let _ = writeln!(out, "  {heading}: [{}{tail}]", shown.join(", "));
   }
+}
+
+fn format_sampler_params(sp: &SamplerParamsInfo) -> String {
+  let mut parts = vec![
+    format!("type={}", sp.sampler_type),
+    format!("k={}", sp.k),
+    format!("p={}", sp.p),
+    format!("temperature={}", sp.temperature),
+  ];
+  if let Some(seed) = sp.seed {
+    parts.push(format!("seed={seed}"));
+  }
+  if sp.backend != "UNSPECIFIED" {
+    parts.push(format!("backend={}", sp.backend));
+  }
+  if sp.compute_exact_log_probs {
+    parts.push("exact_log_probs=true".to_owned());
+  }
+  parts.join(", ")
 }
 
 fn format_prompt_templates_block(out: &mut String, indent: &str, pt: &PromptTemplatesInfo) {
@@ -2935,6 +2953,77 @@ mod tests {
     assert_eq!(
       format_small_const(&SmallConstantValue::Float32(vec![0.088_388_35])),
       "0.0884"
+    );
+
+    let sp = SamplerParamsInfo {
+      sampler_type: "TOP_P".to_owned(),
+      k: 20,
+      p: 0.95,
+      temperature: 1.0,
+      seed: Some(42),
+      backend: "GPU".to_owned(),
+      compute_exact_log_probs: true,
+    };
+    assert_eq!(
+      format_sampler_params(&sp),
+      "type=TOP_P, k=20, p=0.95, temperature=1, seed=42, backend=GPU, exact_log_probs=true"
+    );
+    let sp_default = SamplerParamsInfo {
+      sampler_type: "TOP_P".to_owned(),
+      k: 20,
+      p: 0.95,
+      temperature: 1.0,
+      seed: None,
+      backend: "UNSPECIFIED".to_owned(),
+      compute_exact_log_probs: false,
+    };
+    assert_eq!(
+      format_sampler_params(&sp_default),
+      "type=TOP_P, k=20, p=0.95, temperature=1"
+    );
+
+    let arch_with_sampler = ArchitectureReport {
+      format_version: crate::container::FormatVersion {
+        major: 1,
+        minor: 9,
+        patch: 0,
+      },
+      file_size: 1024,
+      llm_metadata: Some(crate::arch::ArchLlmMetadataSummary {
+        model_type: Some("qwen4".to_owned()),
+        max_num_tokens: Some(262_144),
+        start_token: None,
+        stop_tokens: Vec::new(),
+        pad_token: None,
+        sampler_params: Some(sp_default),
+        supports_thinking: Some(true),
+        supports_function_calling: Some(true),
+        min_runtime_version: Some("0.21.0".to_owned()),
+        channels: Vec::new(),
+        prompt_templates: None,
+        tool_call_config: None,
+        legacy_tool_call: None,
+        multimodal: None,
+      }),
+      tokenizer: None,
+      pipeline: crate::arch::SystemPipeline {
+        components: Vec::new(),
+        edges: Vec::new(),
+      },
+      language_model: None,
+      vision_encoder: None,
+      per_layer_embedder: None,
+      quantization_summary: crate::arch::QuantizationSummary::default(),
+      config_reconciliation: None,
+    };
+    let arch_txt = format_architecture_report(&arch_with_sampler, &ArchSummaryOptions::default());
+    assert!(arch_txt.contains("Sampler: type=TOP_P, k=20, p=0.95, temperature=1"));
+    let arch_json: serde_json::Value =
+      serde_json::to_value(&arch_with_sampler).expect("arch report json");
+    assert_eq!(arch_json["llm_metadata"]["sampler_params"]["k"], 20);
+    assert_eq!(
+      arch_json["llm_metadata"]["sampler_params"]["sampler_type"],
+      "TOP_P"
     );
   }
 }
