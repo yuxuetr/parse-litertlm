@@ -14,7 +14,7 @@
 ## v0.2: Semantic Architecture Recovery & Config Reconciliation
 
 - [x] **Task 9** *(DONE)*: Update `docs/design.md` and `TODOs.md` with v0.2 architecture recovery and HF config reconciliation design
-- [ ] **Task 10** *(TODO)*: Extend `src/proto.rs` to decode multimodal vision/audio preprocessor parameters across `LlmModelType` variants with unit tests
+- [x] **Task 10** *(DONE)*: Extend `src/proto.rs` to decode multimodal vision/audio preprocessor parameters across `LlmModelType` variants with unit tests
 - [ ] **Task 11** *(TODO)*: Implement residual-spine architecture recovery engine (`src/arch.rs`) covering standard, multi-stream hyper-connection, hybrid GDN/QSA/MoE, PLE, ViT, Gemma 4-Norm/Local-Global/KV-Shared, and quantization/parameter accounting with unit tests
 - [ ] **Task 12** *(TODO)*: Implement offline HuggingFace `config.json` parser and tri-state field reconciliation (`src/hf_config.rs`) with unit tests
 - [ ] **Task 13** *(TODO)*: Add `parse-litertlm arch` subcommand, architecture text/DOT exporters (`dot --level arch` and `dot --layer <N>`), and update `README.md`

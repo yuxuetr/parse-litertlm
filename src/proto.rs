@@ -184,12 +184,112 @@ pub struct ToolCallConfigInfo {
   pub escape_tag: Option<String>,
 }
 
+/// Vision preprocessor parameters extracted from `LlmModelType` (Gemma 3/3n/4, LFM2, FastVLM, GenericModel).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct VisionPreprocessorInfo {
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub image_tensor_height: Option<i32>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub image_tensor_width: Option<i32>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub patch_width: Option<i32>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub patch_height: Option<i32>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub max_num_patches: Option<i32>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub pooling_kernel_size: Option<i32>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub merge_patches: Option<bool>,
+  #[serde(skip_serializing_if = "Vec::is_empty")]
+  pub normalization_mean: Vec<f32>,
+  #[serde(skip_serializing_if = "Vec::is_empty")]
+  pub normalization_std: Vec<f32>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub normalization_rescale_factor: Option<f32>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub start_of_image_token: Option<TokenSpec>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub end_of_image_token: Option<TokenSpec>,
+}
+
+impl VisionPreprocessorInfo {
+  fn is_empty(&self) -> bool {
+    self.image_tensor_height.is_none()
+      && self.image_tensor_width.is_none()
+      && self.patch_width.is_none()
+      && self.patch_height.is_none()
+      && self.max_num_patches.is_none()
+      && self.pooling_kernel_size.is_none()
+      && self.merge_patches.is_none()
+      && self.normalization_mean.is_empty()
+      && self.normalization_std.is_empty()
+      && self.normalization_rescale_factor.is_none()
+      && self.start_of_image_token.is_none()
+      && self.end_of_image_token.is_none()
+  }
+}
+
+/// Audio preprocessor parameters extracted from `LlmModelType` (Gemma 3n/4, GenericModel).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct AudioPreprocessorInfo {
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub skip_mel_spectrogram_extraction: Option<bool>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub sample_rate_hz: Option<i32>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub num_channels: Option<i32>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub frame_length: Option<i32>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub hop_length: Option<i32>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub fft_length: Option<i32>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub num_mel_bins: Option<i32>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub mel_low_hz: Option<f32>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub mel_high_hz: Option<f32>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub start_of_audio_token: Option<TokenSpec>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub end_of_audio_token: Option<TokenSpec>,
+}
+
+impl AudioPreprocessorInfo {
+  fn is_empty(&self) -> bool {
+    self.skip_mel_spectrogram_extraction.is_none()
+      && self.sample_rate_hz.is_none()
+      && self.num_channels.is_none()
+      && self.frame_length.is_none()
+      && self.hop_length.is_none()
+      && self.fft_length.is_none()
+      && self.num_mel_bins.is_none()
+      && self.mel_low_hz.is_none()
+      && self.mel_high_hz.is_none()
+      && self.start_of_audio_token.is_none()
+      && self.end_of_audio_token.is_none()
+  }
+}
+
+/// Multimodal preprocessor configuration declared inside `LlmModelType`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct MultimodalPreprocessorInfo {
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub vision: Option<VisionPreprocessorInfo>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub audio: Option<AudioPreprocessorInfo>,
+}
+
 /// Decoded `LlmMetadataProto` section payload.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct LlmMetadataInfo {
   pub section_index: usize,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub model_type: Option<String>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub multimodal: Option<MultimodalPreprocessorInfo>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub max_num_tokens: Option<i32>,
   #[serde(skip_serializing_if = "Option::is_none")]
@@ -293,35 +393,10 @@ pub fn decode_llm_metadata(
     message: err.to_string(),
   })?;
 
-  let model_type = raw
-    .llm_model_type
-    .and_then(|mt| mt.model_type)
-    .map(|variant| match variant {
-      wire::llm_model_type::ModelType::GenericModel(g) => {
-        let mut tags = Vec::new();
-        if g.image_enabled == Some(true) {
-          tags.push("image");
-        }
-        if g.audio_enabled == Some(true) {
-          tags.push("audio");
-        }
-        if tags.is_empty() {
-          "generic_model".to_owned()
-        } else {
-          format!("generic_model({})", tags.join("+"))
-        }
-      }
-      wire::llm_model_type::ModelType::Gemma3n(_) => "gemma3n".to_owned(),
-      wire::llm_model_type::ModelType::FunctionGemma(_) => "function_gemma".to_owned(),
-      wire::llm_model_type::ModelType::Gemma3(_) => "gemma3".to_owned(),
-      wire::llm_model_type::ModelType::Qwen3(_) => "qwen3".to_owned(),
-      wire::llm_model_type::ModelType::Qwen2p5(_) => "qwen2p5".to_owned(),
-      wire::llm_model_type::ModelType::Gemma4(_) => "gemma4".to_owned(),
-      wire::llm_model_type::ModelType::FastVlm(_) => "fast_vlm".to_owned(),
-      wire::llm_model_type::ModelType::Lfm2(_) => "lfm2".to_owned(),
-      wire::llm_model_type::ModelType::Minicpm5(_) => "minicpm5".to_owned(),
-      wire::llm_model_type::ModelType::Minicpmv4(_) => "minicpmv4".to_owned(),
-    });
+  let (model_type, multimodal) = match raw.llm_model_type.and_then(|mt| mt.model_type) {
+    Some(variant) => decode_model_type_variant(variant),
+    None => (None, None),
+  };
 
   let start_token = raw.start_token.and_then(convert_token_union);
   let stop_tokens = raw
@@ -394,6 +469,7 @@ pub fn decode_llm_metadata(
   Ok(LlmMetadataInfo {
     section_index,
     model_type,
+    multimodal,
     max_num_tokens: (raw.max_num_tokens > 0).then_some(raw.max_num_tokens),
     start_token,
     stop_tokens,
@@ -409,6 +485,201 @@ pub fn decode_llm_metadata(
     min_runtime_version: raw.min_runtime_version,
     tool_call_config,
   })
+}
+
+fn nonzero_i32(v: i32) -> Option<i32> {
+  (v > 0).then_some(v)
+}
+
+fn pack_multimodal(
+  vision: Option<VisionPreprocessorInfo>,
+  audio: Option<AudioPreprocessorInfo>,
+) -> Option<MultimodalPreprocessorInfo> {
+  let vision = vision.filter(|v| !v.is_empty());
+  let audio = audio.filter(|a| !a.is_empty());
+  if vision.is_none() && audio.is_none() {
+    None
+  } else {
+    Some(MultimodalPreprocessorInfo { vision, audio })
+  }
+}
+
+fn decode_model_type_variant(
+  variant: wire::llm_model_type::ModelType,
+) -> (Option<String>, Option<MultimodalPreprocessorInfo>) {
+  match variant {
+    wire::llm_model_type::ModelType::GenericModel(g) => {
+      let mut tags = Vec::new();
+      if g.image_enabled == Some(true) {
+        tags.push("image");
+      }
+      if g.audio_enabled == Some(true) {
+        tags.push("audio");
+      }
+      let name = if tags.is_empty() {
+        "generic_model".to_owned()
+      } else {
+        format!("generic_model({})", tags.join("+"))
+      };
+      let vision = VisionPreprocessorInfo {
+        image_tensor_height: g.image_tensor_height.and_then(nonzero_i32),
+        image_tensor_width: g.image_tensor_width.and_then(nonzero_i32),
+        patch_width: g.patch_width.and_then(nonzero_i32),
+        patch_height: g.patch_height.and_then(nonzero_i32),
+        max_num_patches: g.max_num_patches.and_then(nonzero_i32),
+        pooling_kernel_size: g.pooling_kernel_size.and_then(nonzero_i32),
+        merge_patches: None,
+        normalization_mean: Vec::new(),
+        normalization_std: Vec::new(),
+        normalization_rescale_factor: None,
+        start_of_image_token: g.start_of_image_token.and_then(convert_token_union),
+        end_of_image_token: g.end_of_image_token.and_then(convert_token_union),
+      };
+      let audio = AudioPreprocessorInfo {
+        skip_mel_spectrogram_extraction: g.skip_mel_spectrogram_extraction,
+        sample_rate_hz: g.audio_sample_rate_hz.and_then(nonzero_i32),
+        num_channels: g.audio_num_channels.and_then(nonzero_i32),
+        frame_length: g.audio_frame_length.and_then(nonzero_i32),
+        hop_length: g.audio_hop_length.and_then(nonzero_i32),
+        fft_length: g.audio_fft_length.and_then(nonzero_i32),
+        num_mel_bins: g.audio_num_mel_bins.and_then(nonzero_i32),
+        mel_low_hz: g.audio_mel_low_hz,
+        mel_high_hz: g.audio_mel_high_hz,
+        start_of_audio_token: g.start_of_audio_token.and_then(convert_token_union),
+        end_of_audio_token: g.end_of_audio_token.and_then(convert_token_union),
+      };
+      (Some(name), pack_multimodal(Some(vision), Some(audio)))
+    }
+    wire::llm_model_type::ModelType::Gemma3n(g) => {
+      let vision = VisionPreprocessorInfo {
+        image_tensor_height: nonzero_i32(g.image_tensor_height),
+        image_tensor_width: nonzero_i32(g.image_tensor_width),
+        patch_width: None,
+        patch_height: None,
+        max_num_patches: None,
+        pooling_kernel_size: None,
+        merge_patches: None,
+        normalization_mean: Vec::new(),
+        normalization_std: Vec::new(),
+        normalization_rescale_factor: None,
+        start_of_image_token: g.start_of_image_token.and_then(convert_token_union),
+        end_of_image_token: g.end_of_image_token.and_then(convert_token_union),
+      };
+      let audio = AudioPreprocessorInfo {
+        skip_mel_spectrogram_extraction: None,
+        sample_rate_hz: None,
+        num_channels: None,
+        frame_length: None,
+        hop_length: None,
+        fft_length: None,
+        num_mel_bins: None,
+        mel_low_hz: None,
+        mel_high_hz: None,
+        start_of_audio_token: g.start_of_audio_token.and_then(convert_token_union),
+        end_of_audio_token: g.end_of_audio_token.and_then(convert_token_union),
+      };
+      (
+        Some("gemma3n".to_owned()),
+        pack_multimodal(Some(vision), Some(audio)),
+      )
+    }
+    wire::llm_model_type::ModelType::Gemma3(g) => {
+      let vision = VisionPreprocessorInfo {
+        image_tensor_height: nonzero_i32(g.image_tensor_height),
+        image_tensor_width: nonzero_i32(g.image_tensor_width),
+        patch_width: None,
+        patch_height: None,
+        max_num_patches: None,
+        pooling_kernel_size: None,
+        merge_patches: None,
+        normalization_mean: Vec::new(),
+        normalization_std: Vec::new(),
+        normalization_rescale_factor: None,
+        start_of_image_token: g.start_of_image_token.and_then(convert_token_union),
+        end_of_image_token: g.end_of_image_token.and_then(convert_token_union),
+      };
+      (
+        Some("gemma3".to_owned()),
+        pack_multimodal(Some(vision), None),
+      )
+    }
+    wire::llm_model_type::ModelType::Gemma4(g) => {
+      let vision = VisionPreprocessorInfo {
+        image_tensor_height: None,
+        image_tensor_width: None,
+        patch_width: nonzero_i32(g.patch_width),
+        patch_height: nonzero_i32(g.patch_height),
+        max_num_patches: nonzero_i32(g.max_num_patches),
+        pooling_kernel_size: nonzero_i32(g.pooling_kernel_size),
+        merge_patches: g.merge_patches.then_some(true),
+        normalization_mean: Vec::new(),
+        normalization_std: Vec::new(),
+        normalization_rescale_factor: None,
+        start_of_image_token: g.start_of_image_token.and_then(convert_token_union),
+        end_of_image_token: g.end_of_image_token.and_then(convert_token_union),
+      };
+      let audio = AudioPreprocessorInfo {
+        skip_mel_spectrogram_extraction: g.skip_mel_spectrogram_extraction.then_some(true),
+        sample_rate_hz: None,
+        num_channels: None,
+        frame_length: None,
+        hop_length: None,
+        fft_length: None,
+        num_mel_bins: None,
+        mel_low_hz: None,
+        mel_high_hz: None,
+        start_of_audio_token: g.start_of_audio_token.and_then(convert_token_union),
+        end_of_audio_token: g.end_of_audio_token.and_then(convert_token_union),
+      };
+      (
+        Some("gemma4".to_owned()),
+        pack_multimodal(Some(vision), Some(audio)),
+      )
+    }
+    wire::llm_model_type::ModelType::FastVlm(g) => {
+      let vision = VisionPreprocessorInfo {
+        image_tensor_height: nonzero_i32(g.image_tensor_height),
+        image_tensor_width: nonzero_i32(g.image_tensor_width),
+        patch_width: None,
+        patch_height: None,
+        max_num_patches: None,
+        pooling_kernel_size: None,
+        merge_patches: None,
+        normalization_mean: Vec::new(),
+        normalization_std: Vec::new(),
+        normalization_rescale_factor: None,
+        start_of_image_token: None,
+        end_of_image_token: None,
+      };
+      (
+        Some("fast_vlm".to_owned()),
+        pack_multimodal(Some(vision), None),
+      )
+    }
+    wire::llm_model_type::ModelType::Lfm2(g) => {
+      let vision = VisionPreprocessorInfo {
+        image_tensor_height: nonzero_i32(g.image_tensor_height),
+        image_tensor_width: nonzero_i32(g.image_tensor_width),
+        patch_width: nonzero_i32(g.patch_width),
+        patch_height: nonzero_i32(g.patch_height),
+        max_num_patches: nonzero_i32(g.max_num_patches),
+        pooling_kernel_size: nonzero_i32(g.pooling_kernel_size),
+        merge_patches: None,
+        normalization_mean: g.normalization_mean,
+        normalization_std: g.normalization_std,
+        normalization_rescale_factor: (g.normalization_rescale_factor != 0.0)
+          .then_some(g.normalization_rescale_factor),
+        start_of_image_token: g.start_of_image_token.and_then(convert_token_union),
+        end_of_image_token: g.end_of_image_token.and_then(convert_token_union),
+      };
+      (Some("lfm2".to_owned()), pack_multimodal(Some(vision), None))
+    }
+    wire::llm_model_type::ModelType::FunctionGemma(_) => (Some("function_gemma".to_owned()), None),
+    wire::llm_model_type::ModelType::Qwen3(_) => (Some("qwen3".to_owned()), None),
+    wire::llm_model_type::ModelType::Qwen2p5(_) => (Some("qwen2p5".to_owned()), None),
+    wire::llm_model_type::ModelType::Minicpm5(_) => (Some("minicpm5".to_owned()), None),
+    wire::llm_model_type::ModelType::Minicpmv4(_) => (Some("minicpmv4".to_owned()), None),
+  }
 }
 
 fn convert_token_union(tu: wire::TokenUnion) -> Option<TokenSpec> {
@@ -602,13 +873,137 @@ mod wire {
     pub image_enabled: Option<bool>,
     #[prost(bool, optional, tag = "4")]
     pub audio_enabled: Option<bool>,
+    #[prost(int32, optional, tag = "8")]
+    pub image_tensor_height: Option<i32>,
+    #[prost(int32, optional, tag = "9")]
+    pub image_tensor_width: Option<i32>,
+    #[prost(int32, optional, tag = "10")]
+    pub patch_width: Option<i32>,
+    #[prost(int32, optional, tag = "11")]
+    pub patch_height: Option<i32>,
+    #[prost(int32, optional, tag = "12")]
+    pub max_num_patches: Option<i32>,
+    #[prost(int32, optional, tag = "13")]
+    pub pooling_kernel_size: Option<i32>,
+    #[prost(message, optional, tag = "14")]
+    pub start_of_image_token: Option<TokenUnion>,
+    #[prost(message, optional, tag = "15")]
+    pub end_of_image_token: Option<TokenUnion>,
+    #[prost(bool, optional, tag = "19")]
+    pub skip_mel_spectrogram_extraction: Option<bool>,
+    #[prost(int32, optional, tag = "20")]
+    pub audio_sample_rate_hz: Option<i32>,
+    #[prost(int32, optional, tag = "21")]
+    pub audio_num_channels: Option<i32>,
+    #[prost(int32, optional, tag = "22")]
+    pub audio_frame_length: Option<i32>,
+    #[prost(int32, optional, tag = "23")]
+    pub audio_hop_length: Option<i32>,
+    #[prost(int32, optional, tag = "24")]
+    pub audio_fft_length: Option<i32>,
+    #[prost(int32, optional, tag = "27")]
+    pub audio_num_mel_bins: Option<i32>,
+    #[prost(float, optional, tag = "28")]
+    pub audio_mel_low_hz: Option<f32>,
+    #[prost(float, optional, tag = "29")]
+    pub audio_mel_high_hz: Option<f32>,
+    #[prost(message, optional, tag = "37")]
+    pub start_of_audio_token: Option<TokenUnion>,
+    #[prost(message, optional, tag = "38")]
+    pub end_of_audio_token: Option<TokenUnion>,
+  }
+
+  #[derive(Clone, PartialEq, Message)]
+  pub struct Gemma3N {
+    #[prost(message, optional, tag = "1")]
+    pub start_of_image_token: Option<TokenUnion>,
+    #[prost(message, optional, tag = "2")]
+    pub end_of_image_token: Option<TokenUnion>,
+    #[prost(int32, tag = "3")]
+    pub image_tensor_height: i32,
+    #[prost(int32, tag = "4")]
+    pub image_tensor_width: i32,
+    #[prost(message, optional, tag = "5")]
+    pub start_of_audio_token: Option<TokenUnion>,
+    #[prost(message, optional, tag = "6")]
+    pub end_of_audio_token: Option<TokenUnion>,
+  }
+
+  #[derive(Clone, PartialEq, Message)]
+  pub struct Gemma3 {
+    #[prost(message, optional, tag = "1")]
+    pub start_of_image_token: Option<TokenUnion>,
+    #[prost(message, optional, tag = "2")]
+    pub end_of_image_token: Option<TokenUnion>,
+    #[prost(int32, tag = "3")]
+    pub image_tensor_height: i32,
+    #[prost(int32, tag = "4")]
+    pub image_tensor_width: i32,
+  }
+
+  #[derive(Clone, PartialEq, Message)]
+  pub struct Gemma4 {
+    #[prost(message, optional, tag = "1")]
+    pub start_of_image_token: Option<TokenUnion>,
+    #[prost(message, optional, tag = "2")]
+    pub end_of_image_token: Option<TokenUnion>,
+    #[prost(message, optional, tag = "3")]
+    pub start_of_audio_token: Option<TokenUnion>,
+    #[prost(message, optional, tag = "4")]
+    pub end_of_audio_token: Option<TokenUnion>,
+    #[prost(int32, tag = "15")]
+    pub patch_width: i32,
+    #[prost(int32, tag = "16")]
+    pub patch_height: i32,
+    #[prost(int32, tag = "17")]
+    pub max_num_patches: i32,
+    #[prost(int32, tag = "18")]
+    pub pooling_kernel_size: i32,
+    #[prost(bool, tag = "19")]
+    pub skip_mel_spectrogram_extraction: bool,
+    #[prost(bool, tag = "20")]
+    pub merge_patches: bool,
+  }
+
+  #[derive(Clone, PartialEq, Message)]
+  pub struct FastVlm {
+    #[prost(int32, tag = "3")]
+    pub image_tensor_height: i32,
+    #[prost(int32, tag = "4")]
+    pub image_tensor_width: i32,
+  }
+
+  #[derive(Clone, PartialEq, Message)]
+  pub struct Lfm2 {
+    #[prost(message, optional, tag = "1")]
+    pub start_of_image_token: Option<TokenUnion>,
+    #[prost(message, optional, tag = "2")]
+    pub end_of_image_token: Option<TokenUnion>,
+    #[prost(int32, tag = "3")]
+    pub patch_width: i32,
+    #[prost(int32, tag = "4")]
+    pub patch_height: i32,
+    #[prost(int32, tag = "5")]
+    pub max_num_patches: i32,
+    #[prost(int32, tag = "6")]
+    pub pooling_kernel_size: i32,
+    #[prost(int32, tag = "7")]
+    pub image_tensor_height: i32,
+    #[prost(int32, tag = "8")]
+    pub image_tensor_width: i32,
+    #[prost(float, repeated, tag = "9")]
+    pub normalization_mean: Vec<f32>,
+    #[prost(float, repeated, tag = "10")]
+    pub normalization_std: Vec<f32>,
+    #[prost(float, tag = "11")]
+    pub normalization_rescale_factor: f32,
   }
 
   #[derive(Clone, PartialEq, Message)]
   pub struct EmptyMarker {}
 
   pub mod llm_model_type {
-    use super::{EmptyMarker, GenericModel};
+    use super::{EmptyMarker, FastVlm, Gemma3, Gemma3N, Gemma4, GenericModel, Lfm2};
     use prost::Oneof;
 
     #[derive(Clone, PartialEq, Oneof)]
@@ -616,21 +1011,21 @@ mod wire {
       #[prost(message, tag = "1")]
       GenericModel(GenericModel),
       #[prost(message, tag = "2")]
-      Gemma3n(EmptyMarker),
+      Gemma3n(Gemma3N),
       #[prost(message, tag = "3")]
       FunctionGemma(EmptyMarker),
       #[prost(message, tag = "4")]
-      Gemma3(EmptyMarker),
+      Gemma3(Gemma3),
       #[prost(message, tag = "5")]
       Qwen3(EmptyMarker),
       #[prost(message, tag = "7")]
       Qwen2p5(EmptyMarker),
       #[prost(message, tag = "8")]
-      Gemma4(EmptyMarker),
+      Gemma4(Gemma4),
       #[prost(message, tag = "9")]
-      FastVlm(EmptyMarker),
+      FastVlm(FastVlm),
       #[prost(message, tag = "11")]
-      Lfm2(EmptyMarker),
+      Lfm2(Lfm2),
       #[prost(message, tag = "12")]
       Minicpm5(EmptyMarker),
       #[prost(message, tag = "13")]
@@ -860,5 +1255,88 @@ mod tests {
     assert_eq!(decoded.channels[0].channel_name, "thought");
     assert_eq!(decoded.supports_thinking, Some(true));
     assert_eq!(decoded.min_runtime_version.as_deref(), Some("0.18.0"));
+  }
+
+  #[test]
+  fn decodes_gemma4_and_generic_multimodal_preprocessors() {
+    let gemma4_raw = wire::LlmMetadata {
+      max_num_tokens: 32768,
+      llm_model_type: Some(wire::LlmModelType {
+        model_type: Some(wire::llm_model_type::ModelType::Gemma4(wire::Gemma4 {
+          start_of_image_token: Some(wire::TokenUnion {
+            token_union: Some(wire::token_union::TokenUnion::TokenStr(
+              "<start_of_image>".to_owned(),
+            )),
+          }),
+          end_of_image_token: Some(wire::TokenUnion {
+            token_union: Some(wire::token_union::TokenUnion::TokenStr(
+              "<end_of_image>".to_owned(),
+            )),
+          }),
+          start_of_audio_token: Some(wire::TokenUnion {
+            token_union: Some(wire::token_union::TokenUnion::TokenIds(wire::TokenIds {
+              ids: vec![256000],
+            })),
+          }),
+          end_of_audio_token: None,
+          patch_width: 16,
+          patch_height: 16,
+          max_num_patches: 1120,
+          pooling_kernel_size: 3,
+          skip_mel_spectrogram_extraction: true,
+          merge_patches: true,
+        })),
+      }),
+      ..Default::default()
+    };
+
+    let decoded = decode_llm_metadata(0, &gemma4_raw.encode_to_vec()).expect("decode gemma4");
+    assert_eq!(decoded.model_type.as_deref(), Some("gemma4"));
+    let mm = decoded.multimodal.expect("multimodal");
+    let vis = mm.vision.expect("vision");
+    assert_eq!(vis.patch_width, Some(16));
+    assert_eq!(vis.patch_height, Some(16));
+    assert_eq!(vis.max_num_patches, Some(1120));
+    assert_eq!(vis.pooling_kernel_size, Some(3));
+    assert_eq!(vis.merge_patches, Some(true));
+    assert_eq!(
+      vis.start_of_image_token,
+      Some(TokenSpec::Str("<start_of_image>".to_owned()))
+    );
+    let aud = mm.audio.expect("audio");
+    assert_eq!(aud.skip_mel_spectrogram_extraction, Some(true));
+    assert_eq!(aud.start_of_audio_token, Some(TokenSpec::Ids(vec![256000])));
+
+    let generic_raw = wire::LlmMetadata {
+      llm_model_type: Some(wire::LlmModelType {
+        model_type: Some(wire::llm_model_type::ModelType::GenericModel(
+          wire::GenericModel {
+            image_enabled: Some(true),
+            audio_enabled: Some(true),
+            image_tensor_height: Some(384),
+            image_tensor_width: Some(384),
+            audio_sample_rate_hz: Some(16000),
+            audio_num_mel_bins: Some(128),
+            ..Default::default()
+          },
+        )),
+      }),
+      ..Default::default()
+    };
+    let generic = decode_llm_metadata(0, &generic_raw.encode_to_vec()).expect("decode generic");
+    assert_eq!(
+      generic.model_type.as_deref(),
+      Some("generic_model(image+audio)")
+    );
+    let gmm = generic.multimodal.expect("generic multimodal");
+    assert_eq!(
+      gmm.vision.as_ref().and_then(|v| v.image_tensor_height),
+      Some(384)
+    );
+    assert_eq!(
+      gmm.audio.as_ref().and_then(|a| a.sample_rate_hz),
+      Some(16000)
+    );
+    assert_eq!(gmm.audio.as_ref().and_then(|a| a.num_mel_bins), Some(128));
   }
 }

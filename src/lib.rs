@@ -25,9 +25,10 @@ pub use crate::dag::{
 pub use crate::error::ParseError;
 pub use crate::export::{DotOptions, SubgraphSelector, SummaryOptions};
 pub use crate::proto::{
-  AttentionMaskSettingsInfo, ChannelInfo, ExecutorMetadataInfo, LlmExecutorMetadataInfo,
-  LlmMetadataInfo, LlmNpuExecutorMetadataInfo, PromptAffixesInfo, PromptTemplatesInfo,
-  SamplerParamsInfo, StateBufferSpec, StateBufferType, TokenSpec, ToolCallConfigInfo,
+  AttentionMaskSettingsInfo, AudioPreprocessorInfo, ChannelInfo, ExecutorMetadataInfo,
+  LlmExecutorMetadataInfo, LlmMetadataInfo, LlmNpuExecutorMetadataInfo, MultimodalPreprocessorInfo,
+  PromptAffixesInfo, PromptTemplatesInfo, SamplerParamsInfo, StateBufferSpec, StateBufferType,
+  TokenSpec, ToolCallConfigInfo, VisionPreprocessorInfo,
 };
 pub use crate::tflite::ModelContext;
 
