@@ -104,6 +104,8 @@ pub struct StateSignatureBinding {
   pub input_tensor: Option<usize>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub output_tensor: Option<usize>,
+  /// `true` only when both `input_tensor` and `output_tensor` are resolved in this signature.
+  pub complete: bool,
 }
 
 /// Authoritative cross-step state feedback loop derived from `ExecutorMetadataProto` + `SignatureDef`.
@@ -120,6 +122,8 @@ pub struct StateFeedbackEdge {
   pub minimum_sequence_length: Option<i32>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub maximum_sequence_length: Option<i32>,
+  /// `true` only when every bound signature entry resolves both input and output endpoints.
+  pub complete: bool,
   #[serde(skip_serializing_if = "Vec::is_empty")]
   pub prefill_bindings: Vec<StateSignatureBinding>,
   #[serde(skip_serializing_if = "Vec::is_empty")]

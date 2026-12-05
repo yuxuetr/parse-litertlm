@@ -62,6 +62,17 @@ pub enum ParseError {
     size: u64,
   },
 
+  #[error(
+    "TFLite {storage_kind} buffer out of section bounds in tensor {tensor_index} (range [{offset}..{end}), section size={section_size})"
+  )]
+  BufferRangeOutOfBounds {
+    tensor_index: usize,
+    storage_kind: &'static str,
+    offset: u64,
+    end: u64,
+    section_size: u64,
+  },
+
   #[error("invalid {proto_type} protobuf in section {section_index}: {message}")]
   InvalidMetadataProto {
     section_index: usize,

@@ -483,10 +483,33 @@ pub fn format_model_summary_with_options(model: &ModelDag, options: &SummaryOpti
       .into_iter()
       .map(|(ty, n)| format!("{ty} x{n}"))
       .collect();
+    let complete_edges = model
+      .state_feedback_edges
+      .iter()
+      .filter(|e| e.complete)
+      .count();
+    let total_bindings: usize = model
+      .state_feedback_edges
+      .iter()
+      .map(|e| e.prefill_bindings.len() + e.decode_bindings.len())
+      .sum();
+    let complete_bindings: usize = model
+      .state_feedback_edges
+      .iter()
+      .flat_map(|e| e.prefill_bindings.iter().chain(e.decode_bindings.iter()))
+      .filter(|b| b.complete)
+      .count();
+    let incomplete_edges = model.state_feedback_edges.len() - complete_edges;
+    let status_note = if incomplete_edges == 0 {
+      format!("{complete_edges} complete ({complete_bindings}/{total_bindings} pairs bound)")
+    } else {
+      format!(
+        "{complete_edges} complete, {incomplete_edges} incomplete ({complete_bindings}/{total_bindings} pairs bound)"
+      )
+    };
     let _ = writeln!(
       &mut out,
-      "State Feedback Loops: {} bound ({}) | prefill=[{}] -> decode=[{}]",
-      model.state_feedback_edges.len(),
+      "State Feedback Loops: {status_note} ({}) | prefill=[{}] -> decode=[{}]",
       parts.join(", "),
       prefill_sigs.into_iter().collect::<Vec<_>>().join(", "),
       decode_sigs.into_iter().collect::<Vec<_>>().join(", "),
@@ -1251,7 +1274,10 @@ pub fn format_architecture_report(
     }
   }
   if !report.pipeline.edges.is_empty() {
-    let _ = writeln!(&mut out, "  Inferred Dataflow:");
+    let _ = writeln!(
+      &mut out,
+      "  Host-Orchestrated Cross-Section Dataflow (inferred from signature ports, not intra-subgraph edges):"
+    );
     for e in &report.pipeline.edges {
       let _ = writeln!(
         &mut out,
@@ -2225,12 +2251,12 @@ pub fn architecture_to_dot(report: &ArchitectureReport) -> String {
     });
     if let (Some(fi), Some(ti)) = (from_idx, to_idx) {
       let elabel = format!(
-        "{} -> {}\n{} {:?}",
+        "[host-orchestrated]\n{} -> {}\n{} {:?}",
         e.from_port, e.to_port, e.dtype, e.shape
       );
       let _ = writeln!(
         &mut out,
-        "    comp_{fi} -> comp_{ti} [label=\"{}\", color=\"#475569\"];",
+        "    comp_{fi} -> comp_{ti} [label=\"{}\", style=dashed, color=\"#475569\"];",
         escape_dot(&elabel),
       );
     }
