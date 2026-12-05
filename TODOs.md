@@ -27,4 +27,4 @@
 - [x] **Task 17** *(DONE)*: Decode all 80 non-empty TFLite `BuiltinOptions`/`BuiltinOptions2` tables, `Model.metadata`, `QuantizationParameters` min/max, `Tensor.sparsity`, `Tensor.variant_tensors`, and tiny inline control constants (`<= 16` elems / `<= 64B`) in `src/dag.rs` and `src/tflite.rs` with unit tests
 - [x] **Task 18** *(DONE)*: Decode remaining `LlmModelType` audio/delimiter and legacy tool-call fields in `src/proto.rs` with unit tests
 - [x] **Task 19** *(DONE)*: Integrate tokenizer summary, resolved token text, `Model.metadata`, prompt templates, multimodal preprocessors, and inline control constants into `arch`, `inspect`, `dot`, `hf_config`, and `README.md`
-- [ ] **Task 20** *(TODO)*: Verify 100% coverage on `Qwen3-0.6B`, `Nanbeige4.1-3B`, and `Qwen4-35B-A3B`, pass all quality gates (`fmt`, `clippy`, `nextest`, `typos`, `deny`, 0 `unwrap`/`expect`), and reinstall `parse-litertlm` binary
+- [x] **Task 20** *(DONE)*: Verify 100% coverage on `Qwen3-0.6B`, `Nanbeige4.1-3B`, and `Qwen4-35B-A3B`, pass all quality gates (`fmt`, `clippy`, `nextest`, `typos`, `deny`, 0 `unwrap`/`expect`), and reinstall `parse-litertlm` binary

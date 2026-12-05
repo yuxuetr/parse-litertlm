@@ -2514,18 +2514,27 @@ fn detect_attention_scale(sg: &SubgraphDag, ops: &[&OperatorNode]) -> Option<f64
     let Some(scale) = scalar_val else {
       continue;
     };
+    let is_attn_matmul_or_softmax = |op_ref: &OperatorNode| {
+      op_ref.op_name == "BATCH_MATMUL"
+        || op_ref.op_name == "SOFTMAX"
+        || op_ref.composite.as_ref().is_some_and(|c| {
+          c.name.contains("bmm") || c.name.contains("sdpa") || c.name.contains("attention")
+        })
+    };
     let touches_bmm = op.inputs.iter().flatten().any(|&ti| {
       sg.tensors
         .get(ti)
         .and_then(|t| t.producer_op)
         .and_then(|pi| sg.operators.get(pi))
-        .is_some_and(|p| p.op_name == "BATCH_MATMUL")
+        .is_some_and(is_attn_matmul_or_softmax)
     }) || op.outputs.iter().flatten().any(|&ti| {
-      sg.tensors.get(ti).is_some_and(|t| {
-        t.consumer_ops.iter().any(|&ci| {
-          sg.operators
-            .get(ci)
-            .is_some_and(|c| c.op_name == "BATCH_MATMUL" || c.op_name == "SOFTMAX")
+      let next_t = follow_single_reshape(sg, ti);
+      [ti, next_t].into_iter().any(|t_check| {
+        sg.tensors.get(t_check).is_some_and(|t| {
+          t.consumer_ops
+            .iter()
+            .filter_map(|&ci| sg.operators.get(ci))
+            .any(is_attn_matmul_or_softmax)
         })
       })
     });
