@@ -69,6 +69,13 @@ pub enum ParseError {
     message: String,
   },
 
+  #[error("invalid {format} tokenizer in section {section_index}: {message}")]
+  InvalidTokenizer {
+    section_index: usize,
+    format: &'static str,
+    message: String,
+  },
+
   #[error("invalid HuggingFace config JSON at {path}: {message}")]
   InvalidConfigJson { path: PathBuf, message: String },
 

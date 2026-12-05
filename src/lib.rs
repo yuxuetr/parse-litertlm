@@ -7,7 +7,9 @@ pub mod hf_config;
 pub mod proto;
 pub(crate) mod schema;
 pub mod tflite;
+pub mod tokenizer;
 
+use std::collections::HashSet;
 use std::fs::File;
 use std::path::Path;
 
@@ -50,6 +52,10 @@ pub use crate::proto::{
   TokenSpec, ToolCallConfigInfo, VisionPreprocessorInfo,
 };
 pub use crate::tflite::ModelContext;
+pub use crate::tokenizer::{
+  TokenizerFormat, TokenizerInfo, TokenizerPipelineInfo, TokenizerSpecialToken,
+  decode_hf_tokenizer_zlib, decode_sp_tokenizer,
+};
 
 /// Opens a `.litertlm` file via read-only memory mapping and parses its full 3-layer DAG.
 pub fn parse_litertlm_file(
@@ -120,6 +126,29 @@ pub fn parse_litertlm_archive(
     None => None,
   };
 
+  let metadata_token_ids = collect_metadata_token_ids(llm_metadata.as_ref());
+  let tokenizer = match header.sections.iter().find(|sec| {
+    matches!(
+      sec.data_type,
+      SectionDataType::HfTokenizerZlib | SectionDataType::SpTokenizer
+    )
+  }) {
+    Some(sec) => {
+      let raw = archive.section_bytes(sec.index)?;
+      let info = match sec.data_type {
+        SectionDataType::HfTokenizerZlib => {
+          tokenizer::decode_hf_tokenizer_zlib(sec.index, raw, &metadata_token_ids)?
+        }
+        SectionDataType::SpTokenizer => {
+          tokenizer::decode_sp_tokenizer(sec.index, raw, &metadata_token_ids)?
+        }
+        _ => unreachable!("matched only HfTokenizerZlib or SpTokenizer"),
+      };
+      Some(info)
+    }
+    None => None,
+  };
+
   let state_buffers: Vec<StateBufferSpec> = executor_metadata
     .as_ref()
     .and_then(|em| em.llm_executor.as_ref())
@@ -184,9 +213,39 @@ pub fn parse_litertlm_archive(
     weight_sections,
     llm_metadata,
     executor_metadata,
+    tokenizer,
     sha256_checks,
     models,
   })
+}
+
+fn collect_metadata_token_ids(llm: Option<&LlmMetadataInfo>) -> HashSet<i32> {
+  let mut ids = HashSet::new();
+  let Some(m) = llm else {
+    return ids;
+  };
+  ids.extend(m.suppress_tokens.iter().copied());
+  let mut push_spec = |spec: Option<&TokenSpec>| {
+    if let Some(TokenSpec::Ids(list)) = spec {
+      ids.extend(list.iter().copied());
+    }
+  };
+  push_spec(m.start_token.as_ref());
+  for stop in &m.stop_tokens {
+    push_spec(Some(stop));
+  }
+  push_spec(m.pad_token.as_ref());
+  if let Some(mm) = &m.multimodal {
+    if let Some(v) = &mm.vision {
+      push_spec(v.start_of_image_token.as_ref());
+      push_spec(v.end_of_image_token.as_ref());
+    }
+    if let Some(a) = &mm.audio {
+      push_spec(a.start_of_audio_token.as_ref());
+      push_spec(a.end_of_audio_token.as_ref());
+    }
+  }
+  ids
 }
 
 /// Opens a standalone `.tflite` file via read-only memory mapping and parses its [`ModelDag`].

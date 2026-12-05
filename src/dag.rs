@@ -4,6 +4,7 @@ use serde::Serialize;
 
 use crate::container::{FormatVersion, MetadataValue, SectionInfo, SectionSha256Check};
 use crate::proto::{ExecutorMetadataInfo, LlmMetadataInfo, StateBufferType};
+use crate::tokenizer::TokenizerInfo;
 
 /// Configuration controlling optional parsing work and JSON verbosity.
 #[derive(Debug, Clone, Default)]
@@ -31,6 +32,8 @@ pub struct ContainerDag {
   pub llm_metadata: Option<LlmMetadataInfo>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub executor_metadata: Option<ExecutorMetadataInfo>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub tokenizer: Option<TokenizerInfo>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub sha256_checks: Option<Vec<SectionSha256Check>>,
   pub models: Vec<ModelDag>,

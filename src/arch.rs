@@ -4578,6 +4578,7 @@ mod tests {
         tool_call_config: None,
       }),
       executor_metadata: None,
+      tokenizer: None,
       sha256_checks: None,
       models: vec![model],
     };
