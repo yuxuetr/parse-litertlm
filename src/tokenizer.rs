@@ -686,4 +686,88 @@ mod tests {
       Some("▁hello")
     );
   }
+
+  #[test]
+  fn decodes_raw_zlib_stream_and_unigram_array_vocab() {
+    let json_payload = r#"{
+      "model": {
+        "type": "Unigram",
+        "unk_token": "<unk>",
+        "vocab": [["<unk>", 0.0], ["▁hello", -1.2], ["▁world", -2.5]]
+      }
+    }"#;
+    let mut enc = ZlibEncoder::new(Vec::new(), Compression::default());
+    enc.write_all(json_payload.as_bytes()).expect("zlib write");
+    let raw_zlib = enc.finish().expect("zlib finish");
+    assert_eq!(raw_zlib[0], 0x78);
+
+    let lookup: HashSet<i32> = [0, 2].into_iter().collect();
+    let info = decode_hf_tokenizer_zlib(3, &raw_zlib, &lookup).expect("decode raw zlib");
+    assert_eq!(info.model_type.as_deref(), Some("Unigram"));
+    assert_eq!(info.base_vocab_size, 3);
+    assert_eq!(info.total_vocab_size, 3);
+    assert_eq!(
+      info.unk_token.as_ref().map(|t| (t.id, t.content.as_str())),
+      Some((0, "<unk>"))
+    );
+    assert_eq!(
+      info.resolved_metadata_tokens.get(&2).map(String::as_str),
+      Some("▁world")
+    );
+  }
+
+  #[test]
+  fn rejects_oversized_truncated_and_corrupted_tokenizer_payloads() {
+    let empty_lookup = HashSet::new();
+
+    // 1) Section too short (< 8 bytes, not starting with zlib 0x78).
+    let short_err = decode_hf_tokenizer_zlib(0, &[0x01, 0x02, 0x03], &empty_lookup)
+      .expect_err("short section should fail");
+    assert!(matches!(
+      short_err,
+      ParseError::InvalidTokenizer {
+        format: "HF_Tokenizer_Zlib",
+        ..
+      }
+    ));
+
+    // 2) Declared uncompressed length exceeds MAX_TOKENIZER_JSON_BYTES (zip-bomb guard).
+    let mut oversized = (MAX_TOKENIZER_JSON_BYTES + 1).to_le_bytes().to_vec();
+    oversized.extend_from_slice(&[0x78, 0x9c, 0x03, 0x00]);
+    let bomb_err = decode_hf_tokenizer_zlib(1, &oversized, &empty_lookup)
+      .expect_err("oversized header should fail");
+    assert!(bomb_err.to_string().contains("exceeds safety limit"));
+
+    // 3) Corrupted zlib payload after valid 8-byte header.
+    let mut bad_zlib = 32u64.to_le_bytes().to_vec();
+    bad_zlib.extend_from_slice(&[0x78, 0x9c, 0xff, 0xff, 0xff]);
+    let zlib_err = decode_hf_tokenizer_zlib(2, &bad_zlib, &empty_lookup)
+      .expect_err("corrupted zlib should fail");
+    assert!(zlib_err.to_string().contains("zlib inflate failed"));
+
+    // 4) Valid zlib containing non-object JSON (`[]`).
+    let mut enc = ZlibEncoder::new(Vec::new(), Compression::default());
+    enc.write_all(b"[]").expect("write");
+    let non_obj = enc.finish().expect("finish");
+    let json_err = decode_hf_tokenizer_zlib(3, &non_obj, &empty_lookup)
+      .expect_err("non-object json should fail");
+    assert!(json_err.to_string().contains("top-level JSON object"));
+
+    // 5) Corrupted SentencePiece protobuf wire bytes.
+    let sp_err = decode_sp_tokenizer(
+      4,
+      &[
+        0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+      ],
+      &empty_lookup,
+    )
+    .expect_err("corrupted sp proto should fail");
+    assert!(matches!(
+      sp_err,
+      ParseError::InvalidTokenizer {
+        format: "SP_Tokenizer",
+        ..
+      }
+    ));
+  }
 }

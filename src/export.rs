@@ -3026,4 +3026,215 @@ mod tests {
       "TOP_P"
     );
   }
+
+  #[test]
+  fn exports_level1_level2_architecture_dot_with_pipeline_multistream_and_ple() {
+    let report = ArchitectureReport {
+      format_version: crate::container::FormatVersion {
+        major: 1,
+        minor: 9,
+        patch: 0,
+      },
+      file_size: 4096,
+      llm_metadata: None,
+      tokenizer: None,
+      pipeline: crate::arch::SystemPipeline {
+        components: vec![
+          crate::arch::ComponentSummary {
+            section_index: Some(4),
+            model_type: Some("tf_lite_embedder".to_owned()),
+            role: crate::arch::ComponentRole::Embedder,
+            backend_constraint: None,
+            signatures: vec!["embedder".to_owned()],
+            weight_bytes: 1024,
+            estimated_params: 256,
+            quantization_buckets: Vec::new(),
+            section_attributes: BTreeMap::new(),
+            metadata: Vec::new(),
+          },
+          crate::arch::ComponentSummary {
+            section_index: Some(3),
+            model_type: Some("tf_lite_prefill_decode".to_owned()),
+            role: crate::arch::ComponentRole::LanguageModel,
+            backend_constraint: None,
+            signatures: vec!["decode".to_owned()],
+            weight_bytes: 8192,
+            estimated_params: 2048,
+            quantization_buckets: Vec::new(),
+            section_attributes: BTreeMap::new(),
+            metadata: Vec::new(),
+          },
+          crate::arch::ComponentSummary {
+            section_index: Some(6),
+            model_type: Some("tf_lite_vision_encoder".to_owned()),
+            role: crate::arch::ComponentRole::VisionEncoder,
+            backend_constraint: None,
+            signatures: vec!["vision_768".to_owned()],
+            weight_bytes: 2048,
+            estimated_params: 512,
+            quantization_buckets: Vec::new(),
+            section_attributes: BTreeMap::new(),
+            metadata: Vec::new(),
+          },
+        ],
+        edges: vec![crate::arch::PipelineEdge {
+          from_component: "tf_lite_embedder (#4)".to_owned(),
+          to_component: "tf_lite_prefill_decode (#3)".to_owned(),
+          from_port: "embeddings".to_owned(),
+          to_port: "embeddings".to_owned(),
+          dtype: "FLOAT32".to_owned(),
+          shape: vec![1, 1, 2048],
+        }],
+      },
+      language_model: Some(crate::arch::LanguageModelArch {
+        section_index: Some(3),
+        canonical_signature: "decode".to_owned(),
+        canonical_subgraph: 0,
+        dimensions: crate::arch::ModelDimensions {
+          vocab_size: Some(248_320),
+          hidden_size: Some(2048),
+          num_layers: 2,
+          max_context_length: Some(262_144),
+          attention_heads: vec![16],
+          kv_heads: vec![2],
+          head_dims: vec![128, 256],
+          intermediate_sizes: vec![512],
+          tie_word_embeddings_detected: None,
+        },
+        residual_stream: crate::arch::ResidualStreamInfo {
+          kind: ResidualStreamKind::MultiStreamHyperConnection,
+          num_streams: 4,
+          stream_shape: vec![1, 4, 2048],
+          bottleneck_dim: Some(256),
+          uses_stream_write_scaling: true,
+        },
+        attention_mask: None,
+        stem: Some(crate::arch::StemInfo {
+          embedding_source: crate::arch::EmbeddingSource::ExternalEmbedder,
+          embedding_shape: Some(vec![1, 1, 2048]),
+          embedding_quant: None,
+          op_range: (0, 10),
+        }),
+        layer_schedule: vec![
+          crate::arch::LayerScheduleRun {
+            count: 1,
+            pattern_tag: "GatedDeltaNet+MoE+Shared".to_owned(),
+            start_layer: 0,
+            end_layer_inclusive: 0,
+          },
+          crate::arch::LayerScheduleRun {
+            count: 1,
+            pattern_tag: "QSA(Gated)+MoE+Shared".to_owned(),
+            start_layer: 1,
+            end_layer_inclusive: 1,
+          },
+        ],
+        layers: vec![
+          TransformerLayerArch {
+            layer_index: 0,
+            op_range: (10, 40),
+            pattern_tag: "GatedDeltaNet+MoE+Shared".to_owned(),
+            mixer: MixerBlock {
+              kind: MixerKind::GatedDeltaNet,
+              op_range: (10, 25),
+              num_heads: Some(32),
+              num_kv_heads: None,
+              head_dim: Some(128),
+              qk_norm: false,
+              v_norm: false,
+              output_gate: true,
+              attention_scale: None,
+              norms: Vec::new(),
+              rope: None,
+              kv_cache: None,
+              sparse_indexer: None,
+              gated_delta: Some(crate::arch::GatedDeltaInfo {
+                conv_kernel: Some(4),
+                conv_dim: Some(8192),
+                conv_use_silu: Some(true),
+                num_v_heads: Some(32),
+                head_dim: Some(128),
+                state_shape: vec![1, 32, 128, 128],
+                output_gate_type: Some("sigmoid".to_owned()),
+                state_dtype: Some("float32".to_owned()),
+                state_names: Vec::new(),
+              }),
+              projections: Vec::new(),
+              composite_ops: Vec::new(),
+            },
+            ffn: None,
+            post_layer_injections: vec![crate::arch::InterLayerBlock {
+              kind: InterLayerKind::PleInjection,
+              op_range: (40, 55),
+              ple_input_shape: Some(vec![1, 1, 1, 2048]),
+              conv_steps: 3,
+              conv_kernel: Some(4),
+              state_names: vec!["kv_cache_ple_c_1_0".to_owned()],
+              composite_ops: Vec::new(),
+              weight_bytes: 512,
+              estimated_params: 128,
+            }],
+            weight_bytes: 1024,
+            estimated_params: 256,
+            weight_quant_schemes: Vec::new(),
+          },
+          TransformerLayerArch {
+            layer_index: 1,
+            op_range: (55, 85),
+            pattern_tag: "QSA(Gated)+MoE+Shared".to_owned(),
+            mixer: MixerBlock {
+              kind: MixerKind::SparseAttention,
+              op_range: (55, 70),
+              num_heads: Some(16),
+              num_kv_heads: Some(2),
+              head_dim: Some(256),
+              qk_norm: true,
+              v_norm: false,
+              output_gate: true,
+              attention_scale: None,
+              norms: Vec::new(),
+              rope: None,
+              kv_cache: None,
+              sparse_indexer: None,
+              gated_delta: None,
+              projections: Vec::new(),
+              composite_ops: Vec::new(),
+            },
+            ffn: None,
+            post_layer_injections: Vec::new(),
+            weight_bytes: 1024,
+            estimated_params: 256,
+            weight_quant_schemes: Vec::new(),
+          },
+        ],
+        head: Some(crate::arch::LmHeadInfo {
+          op_range: (85, 90),
+          final_norm: None,
+          lm_head_shape: Some(vec![248_320, 2048]),
+          lm_head_quant: Some("INT8 per_channel".to_owned()),
+          vocab_size: Some(248_320),
+          uses_hyper_connection_collapse: true,
+        }),
+        special_operators: Vec::new(),
+      }),
+      vision_encoder: None,
+      per_layer_embedder: None,
+      quantization_summary: crate::arch::QuantizationSummary::default(),
+      config_reconciliation: None,
+    };
+
+    let dot = architecture_to_dot(&report);
+    assert!(dot.starts_with("digraph litertlm_arch {"));
+    assert!(dot.contains("subgraph cluster_pipeline"));
+    assert!(dot.contains("comp_0 -> comp_1"));
+    assert!(dot.contains("subgraph cluster_lm"));
+    assert!(dot.contains("lm_stem -> lm_stream;"));
+    assert!(dot.contains("Multi-Stream Residual Highway"));
+    assert!(dot.contains("lm_stream -> lm_run_0;"));
+    assert!(dot.contains("lm_inj_0_0"));
+    assert!(dot.contains("Post-L0 PleInjection"));
+    assert!(dot.contains("lm_inj_0_0 -> lm_run_1;"));
+    assert!(dot.contains("lm_run_1 -> lm_head;"));
+    assert!(dot.trim_end().ends_with('}'));
+  }
 }

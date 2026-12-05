@@ -1280,4 +1280,135 @@ mod tests {
         .is_some_and(|v| v.contains("+243 padded slots"))
     );
   }
+
+  #[test]
+  fn reconciles_vision_encoder_and_multimodal_preprocessor_fields() {
+    let raw = r#"{
+      "model_type": "qwen4_moe",
+      "vision_config": {
+        "depth": 27,
+        "hidden_size": 1152,
+        "num_heads": 16,
+        "intermediate_size": 4304,
+        "patch_size": 16,
+        "spatial_merge_size": 2,
+        "temporal_patch_size": 1,
+        "out_hidden_size": 2048
+      }
+    }"#;
+    let cfg = parse_hf_config_str(raw, PathBuf::from("vision_config.json")).expect("parse config");
+    assert_eq!(
+      cfg.vision.as_ref().and_then(|v| v.temporal_patch_size),
+      Some(1)
+    );
+
+    let report = ArchitectureReport {
+      format_version: FormatVersion {
+        major: 1,
+        minor: 9,
+        patch: 0,
+      },
+      file_size: 2048,
+      llm_metadata: Some(crate::arch::ArchLlmMetadataSummary {
+        model_type: Some("qwen4".to_owned()),
+        max_num_tokens: Some(262_144),
+        start_token: None,
+        stop_tokens: Vec::new(),
+        pad_token: None,
+        sampler_params: None,
+        supports_thinking: Some(true),
+        supports_function_calling: Some(true),
+        min_runtime_version: Some("0.21.0".to_owned()),
+        channels: Vec::new(),
+        prompt_templates: None,
+        tool_call_config: None,
+        legacy_tool_call: None,
+        multimodal: Some(crate::proto::MultimodalPreprocessorInfo {
+          delimiter_regex: None,
+          vision: Some(crate::proto::VisionPreprocessorInfo {
+            patch_width: Some(16),
+            patch_height: Some(16),
+            max_num_patches: Some(2304),
+            pooling_kernel_size: Some(2),
+            temporal_patch_size: Some(2),
+            ..Default::default()
+          }),
+          audio: None,
+        }),
+      }),
+      tokenizer: None,
+      pipeline: SystemPipeline {
+        components: Vec::new(),
+        edges: Vec::new(),
+      },
+      language_model: None,
+      vision_encoder: Some(crate::arch::VisionEncoderArch {
+        section_index: Some(6),
+        canonical_signature: "vision_768".to_owned(),
+        canonical_subgraph: 0,
+        num_layers: 27,
+        hidden_size: Some(1152),
+        num_heads: Some(16),
+        head_dim: Some(72),
+        mlp_dim: Some(4096), // Intentional mismatch vs 4304 in config
+        mlp_activation: Some("gelu(approx)".to_owned()),
+        norm_kind: Some(NormKind::LayerNorm),
+        has_2d_rope: true,
+        patch_count: Some(2304),
+        input_shapes: Vec::new(),
+        output_shape: Some(vec![1, 576, 4608]),
+        adapter_section_index: Some(7),
+        adapter_output_shape: Some(vec![1, 576, 2048]),
+        layers: Vec::new(),
+        weight_bytes: 0,
+        estimated_params: 0,
+      }),
+      per_layer_embedder: None,
+      quantization_summary: QuantizationSummary::default(),
+      config_reconciliation: None,
+    };
+
+    let rec = reconcile_config(&report, &cfg);
+    let status_of = |field: &str| {
+      rec
+        .items
+        .iter()
+        .find(|i| i.field == field)
+        .map(|i| i.status)
+    };
+    assert_eq!(
+      status_of("vision.num_layers"),
+      Some(ReconciliationStatus::Match)
+    );
+    assert_eq!(
+      status_of("vision.hidden_size"),
+      Some(ReconciliationStatus::Match)
+    );
+    assert_eq!(
+      status_of("vision.num_heads"),
+      Some(ReconciliationStatus::Match)
+    );
+    assert_eq!(
+      status_of("vision.intermediate_size"),
+      Some(ReconciliationStatus::Divergence)
+    );
+    assert_eq!(
+      status_of("vision.patch_size"),
+      Some(ReconciliationStatus::Match)
+    );
+    assert_eq!(
+      status_of("vision.spatial_merge_size"),
+      Some(ReconciliationStatus::Match)
+    );
+    assert_eq!(
+      status_of("vision.temporal_patch_size"),
+      Some(ReconciliationStatus::Divergence)
+    );
+    assert_eq!(
+      status_of("vision.out_hidden_size"),
+      Some(ReconciliationStatus::Match)
+    );
+    assert_eq!(rec.matches, 6);
+    assert_eq!(rec.divergences, 2);
+  }
 }

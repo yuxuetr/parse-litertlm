@@ -286,3 +286,16 @@ pub fn analyze_litertlm_file(
 pub fn is_standalone_tflite(bytes: &[u8]) -> bool {
   bytes.get(4..8) == Some(b"TFL3")
 }
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn detects_standalone_tflite_magic_and_rejects_litertlm_or_short_slices() {
+    assert!(is_standalone_tflite(b"\x1c\x00\x00\x00TFL3\x00\x00"));
+    assert!(!is_standalone_tflite(b"LITERTLM\x01\x00\x00\x00"));
+    assert!(!is_standalone_tflite(b"TFL3"));
+    assert!(!is_standalone_tflite(b""));
+  }
+}
