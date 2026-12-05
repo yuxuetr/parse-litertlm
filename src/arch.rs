@@ -3746,6 +3746,9 @@ mod tests {
       state_type,
       storage,
       quantization,
+      sparsity: None,
+      variant_tensors: Vec::new(),
+      inline_value: None,
       producer_op: None,
       consumer_ops: Vec::new(),
     }
@@ -3990,10 +3993,16 @@ mod tests {
           quantized_dimension: 0,
           scale_count: 0,
           zero_point_count: 0,
+          min_count: 0,
+          max_count: 0,
           scalar_scale: None,
           scalar_zero_point: None,
+          scalar_min: None,
+          scalar_max: None,
           scales: None,
           zero_points: None,
+          mins: None,
+          maxes: None,
           details: Some(QuantizationDetailsInfo::Blockwise {
             scales_tensor: t_scales as i32,
             zero_points_tensor: -1,
@@ -4489,6 +4498,7 @@ mod tests {
       backend_constraint: None,
       tflite_version: 3,
       description: None,
+      metadata: Vec::new(),
       signatures: vec![SignatureInfo {
         signature_key: "decode".to_owned(),
         subgraph_index: 0,
@@ -5358,6 +5368,7 @@ mod tests {
       backend_constraint: None,
       tflite_version: 3,
       description: None,
+      metadata: Vec::new(),
       signatures: vec![SignatureInfo {
         signature_key: "decode".to_owned(),
         subgraph_index: 0,

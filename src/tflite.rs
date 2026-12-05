@@ -5,10 +5,12 @@ use flatbuffers::VerifierOptions;
 use serde_json::{Map, Number, Value, json};
 
 use crate::dag::{
-  CompositeInfo, DataflowEdge, DecodedCustomOptions, EdgeEndpoint, ExternalBufferGroupInfo,
-  ModelDag, OperatorNode, ParseOptions, QuantizationDetailsInfo, QuantizationInfo, SignatureInfo,
-  SignaturePort, StateFeedbackEdge, StateSignatureBinding, SubgraphCallEdge, SubgraphCallKind,
-  SubgraphDag, SubgraphRef, TensorNode, TensorRole, TensorStorage, WeightSummary,
+  CompositeInfo, DataflowEdge, DecodedCustomOptions, DimensionMetadataInfo, EdgeEndpoint,
+  ExternalBufferGroupInfo, ModelDag, ModelMetadataEntry, ModelMetadataValue, OperatorNode,
+  ParseOptions, QuantizationDetailsInfo, QuantizationInfo, SignatureInfo, SignaturePort,
+  SmallConstantValue, SparsityInfo, StateFeedbackEdge, StateSignatureBinding, SubgraphCallEdge,
+  SubgraphCallKind, SubgraphDag, SubgraphRef, TensorNode, TensorRole, TensorStorage,
+  VariantSubTypeInfo, WeightSummary,
 };
 use crate::error::ParseError;
 use crate::proto::{StateBufferSpec, StateBufferType};
@@ -16,6 +18,9 @@ use crate::schema::tflite;
 
 const FLEXBUFFER_MAX_DEPTH: usize = 32;
 const RAW_HEX_PREVIEW_BYTES: usize = 64;
+const MAX_METADATA_DECODE_BYTES: usize = 65_536;
+const MAX_INLINE_CONST_BYTES: usize = 64;
+const MAX_INLINE_CONST_ELEMS: usize = 16;
 
 /// Context describing where a `.tflite` payload came from inside a `.litertlm` container.
 #[derive(Debug, Clone, Default)]
@@ -77,6 +82,7 @@ pub fn parse_tflite_bytes(
 
   let opcodes = model.operator_codes();
   let buffers = model.buffers();
+  let metadata = parse_model_metadata(&model, buffers, bytes);
   let mut operator_histogram: BTreeMap<String, usize> = BTreeMap::new();
   let mut weight_tracker = WeightTracker::default();
   let mut subgraph_call_edges = Vec::new();
@@ -119,6 +125,7 @@ pub fn parse_tflite_bytes(
       .description()
       .filter(|s| !s.is_empty())
       .map(str::to_owned),
+    metadata,
     signatures,
     external_buffer_groups,
     operator_histogram,
@@ -136,6 +143,96 @@ struct ExternalBufferRecord {
   offset: u64,
   length: u64,
   packing: Option<String>,
+}
+
+fn parse_model_metadata<'a>(
+  model: &tflite::Model<'a>,
+  buffers: Option<flatbuffers::Vector<'a, flatbuffers::ForwardsUOffset<tflite::Buffer<'a>>>>,
+  model_bytes: &[u8],
+) -> Vec<ModelMetadataEntry> {
+  let Some(raw_meta) = model.metadata() else {
+    return Vec::new();
+  };
+  let mut out = Vec::with_capacity(raw_meta.len());
+  for entry in raw_meta {
+    let name = entry.name().unwrap_or_default().to_owned();
+    let buffer_index = entry.buffer();
+    let buf = buffers.and_then(|v| {
+      let idx = usize::try_from(buffer_index).ok()?;
+      if idx < v.len() {
+        Some(v.get(idx))
+      } else {
+        None
+      }
+    });
+
+    let (size_bytes, value) = match buf {
+      Some(b) if b.offset() > 1 && b.size() > 0 => {
+        let size = b.size();
+        let decoded = if size <= MAX_METADATA_DECODE_BYTES as u64 {
+          b.offset()
+            .checked_add(size)
+            .and_then(|end| {
+              let s = usize::try_from(b.offset()).ok()?;
+              let e = usize::try_from(end).ok()?;
+              model_bytes.get(s..e)
+            })
+            .map(decode_metadata_bytes)
+        } else {
+          None
+        };
+        (size, decoded)
+      }
+      Some(b) => match b.data() {
+        Some(data) if !data.is_empty() => {
+          let raw = data.bytes();
+          let size = u64::try_from(raw.len()).unwrap_or(u64::MAX);
+          (size, Some(decode_metadata_bytes(raw)))
+        }
+        _ => (0, None),
+      },
+      None => (0, None),
+    };
+
+    out.push(ModelMetadataEntry {
+      name,
+      buffer_index,
+      size_bytes,
+      value,
+    });
+  }
+  out
+}
+
+fn decode_metadata_bytes(bytes: &[u8]) -> ModelMetadataValue {
+  if bytes.len() <= MAX_METADATA_DECODE_BYTES {
+    // TFLite metadata strings (e.g. `min_runtime_version`) are often NUL-terminated.
+    let trimmed = match bytes.iter().rposition(|&b| b != 0) {
+      Some(last) => &bytes[..=last],
+      None => &[],
+    };
+    if !trimmed.is_empty()
+      && let Ok(text) = std::str::from_utf8(trimmed)
+      && text
+        .chars()
+        .all(|c| !c.is_control() || matches!(c, '\n' | '\r' | '\t'))
+    {
+      return ModelMetadataValue::Text {
+        value: text.to_owned(),
+      };
+    }
+
+    if let Ok(value) =
+      flexbuffers::Reader::get_root(bytes).and_then(|root| flexbuffer_to_json(root, 0))
+    {
+      return ModelMetadataValue::Flexbuffers { value };
+    }
+  }
+
+  ModelMetadataValue::Binary {
+    len: bytes.len(),
+    preview_hex: hex_preview(bytes, RAW_HEX_PREVIEW_BYTES),
+  }
 }
 
 fn parse_external_buffer_groups(model: &tflite::Model<'_>) -> Vec<ExternalBufferGroupInfo> {
@@ -320,6 +417,9 @@ fn parse_subgraph<'a>(
       let quantization = raw_t
         .quantization()
         .and_then(|q| parse_quantization(q, options.include_quant_arrays));
+      let sparsity = raw_t.sparsity().map(parse_sparsity);
+      let variant_tensors = parse_variant_tensors(raw_t);
+      let inline_value = extract_small_inline_constant(raw_t, &shape, &storage, buffers);
 
       let producer_op = producer_by_tensor.get(&t_idx).map(|&(op_idx, _)| op_idx);
       let consumer_ops = consumers_by_tensor
@@ -344,6 +444,9 @@ fn parse_subgraph<'a>(
         state_type,
         storage,
         quantization,
+        sparsity,
+        variant_tensors,
+        inline_value,
         producer_op,
         consumer_ops,
       });
@@ -704,6 +807,8 @@ fn parse_quantization(
 ) -> Option<QuantizationInfo> {
   let scale_count = q.scale().map_or(0, |v| v.len());
   let zero_point_count = q.zero_point().map_or(0, |v| v.len());
+  let min_count = q.min().map_or(0, |v| v.len());
+  let max_count = q.max().map_or(0, |v| v.len());
   let details = match q.details_type() {
     tflite::QuantizationDetails::BlockwiseQuantization => q
       .details_as_blockwise_quantization()
@@ -734,7 +839,12 @@ fn parse_quantization(
     _ => None,
   };
 
-  if scale_count == 0 && zero_point_count == 0 && details.is_none() {
+  if scale_count == 0
+    && zero_point_count == 0
+    && min_count == 0
+    && max_count == 0
+    && details.is_none()
+  {
     return None;
   }
 
@@ -745,6 +855,16 @@ fn parse_quantization(
   };
   let scalar_zero_point = if zero_point_count == 1 {
     q.zero_point().map(|v| v.get(0))
+  } else {
+    None
+  };
+  let scalar_min = if min_count == 1 {
+    q.min().map(|v| v.get(0))
+  } else {
+    None
+  };
+  let scalar_max = if max_count == 1 {
+    q.max().map(|v| v.get(0))
   } else {
     None
   };
@@ -759,17 +879,223 @@ fn parse_quantization(
   } else {
     None
   };
+  let mins = if include_arrays && min_count > 0 {
+    q.min().map(|v| v.iter().collect())
+  } else {
+    None
+  };
+  let maxes = if include_arrays && max_count > 0 {
+    q.max().map(|v| v.iter().collect())
+  } else {
+    None
+  };
 
   Some(QuantizationInfo {
     quantized_dimension: q.quantized_dimension(),
     scale_count,
     zero_point_count,
+    min_count,
+    max_count,
     scalar_scale,
     scalar_zero_point,
+    scalar_min,
+    scalar_max,
     scales,
     zero_points,
+    mins,
+    maxes,
     details,
   })
+}
+
+fn parse_sparsity(s: tflite::SparsityParameters<'_>) -> SparsityInfo {
+  let traversal_order = s
+    .traversal_order()
+    .map_or_else(Vec::new, |v| v.iter().collect());
+  let block_map = s.block_map().map_or_else(Vec::new, |v| v.iter().collect());
+  let dim_metadata = s.dim_metadata().map_or_else(Vec::new, |v| {
+    v.iter()
+      .map(|dm| DimensionMetadataInfo {
+        format: dm
+          .format()
+          .variant_name()
+          .map_or_else(|| format!("UNKNOWN({})", dm.format().0), str::to_owned),
+        dense_size: dm.dense_size(),
+        array_segments_type: dm.array_segments_type().variant_name().map_or_else(
+          || format!("UNKNOWN({})", dm.array_segments_type().0),
+          str::to_owned,
+        ),
+        array_indices_type: dm.array_indices_type().variant_name().map_or_else(
+          || format!("UNKNOWN({})", dm.array_indices_type().0),
+          str::to_owned,
+        ),
+      })
+      .collect()
+  });
+  SparsityInfo {
+    traversal_order,
+    block_map,
+    dim_metadata,
+  }
+}
+
+fn parse_variant_tensors(raw_t: tflite::Tensor<'_>) -> Vec<VariantSubTypeInfo> {
+  raw_t.variant_tensors().map_or_else(Vec::new, |v| {
+    v.iter()
+      .map(|vt| VariantSubTypeInfo {
+        shape: vt.shape().map_or_else(Vec::new, |s| s.iter().collect()),
+        dtype: tensor_type_name(vt.type_()),
+        has_rank: vt.has_rank(),
+      })
+      .collect()
+  })
+}
+
+/// Decodes tiny inline control/shape/scalar constants (`<= 16` elements, `<= 64` bytes).
+/// Large weight tensors (appended, external, or > 64 bytes) are never read.
+fn extract_small_inline_constant(
+  raw_t: tflite::Tensor<'_>,
+  shape: &[i32],
+  storage: &TensorStorage,
+  buffers: Option<flatbuffers::Vector<'_, flatbuffers::ForwardsUOffset<tflite::Buffer<'_>>>>,
+) -> Option<SmallConstantValue> {
+  let TensorStorage::Inline {
+    buffer_index,
+    size_bytes,
+  } = *storage
+  else {
+    return None;
+  };
+  if size_bytes == 0 || size_bytes > MAX_INLINE_CONST_BYTES as u64 {
+    return None;
+  }
+
+  let mut numel: usize = 1;
+  for &d in shape {
+    let du = usize::try_from(d).ok()?;
+    numel = numel.checked_mul(du)?;
+    if numel > MAX_INLINE_CONST_ELEMS {
+      return None;
+    }
+  }
+  if numel == 0 || numel > MAX_INLINE_CONST_ELEMS {
+    return None;
+  }
+
+  let buf = buffers.and_then(|v| {
+    let idx = usize::try_from(buffer_index).ok()?;
+    if idx < v.len() {
+      Some(v.get(idx))
+    } else {
+      None
+    }
+  })?;
+  let raw = buf.data()?.bytes();
+  if raw.len() > MAX_INLINE_CONST_BYTES {
+    return None;
+  }
+
+  match raw_t.type_() {
+    tflite::TensorType::INT32 => {
+      if raw.len() != numel.checked_mul(4)? {
+        return None;
+      }
+      let vals = raw
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|&c| i32::from_le_bytes(c))
+        .collect();
+      Some(SmallConstantValue::Int32(vals))
+    }
+    tflite::TensorType::INT64 => {
+      if raw.len() != numel.checked_mul(8)? {
+        return None;
+      }
+      let vals = raw
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .map(|&c| i64::from_le_bytes(c))
+        .collect();
+      Some(SmallConstantValue::Int64(vals))
+    }
+    tflite::TensorType::FLOAT32 => {
+      if raw.len() != numel.checked_mul(4)? {
+        return None;
+      }
+      let vals = raw
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|&c| f32::from_le_bytes(c))
+        .collect();
+      Some(SmallConstantValue::Float32(vals))
+    }
+    tflite::TensorType::FLOAT16 => {
+      if raw.len() != numel.checked_mul(2)? {
+        return None;
+      }
+      let vals = raw
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&c| f16_to_f32(u16::from_le_bytes(c)))
+        .collect();
+      Some(SmallConstantValue::Float16(vals))
+    }
+    tflite::TensorType::BOOL => {
+      if raw.len() != numel {
+        return None;
+      }
+      let vals = raw.iter().map(|&b| b != 0).collect();
+      Some(SmallConstantValue::Bool(vals))
+    }
+    tflite::TensorType::INT8 => {
+      if raw.len() != numel {
+        return None;
+      }
+      let vals = raw.iter().map(|&b| b as i8).collect();
+      Some(SmallConstantValue::Int8(vals))
+    }
+    tflite::TensorType::UINT8 => {
+      if raw.len() != numel {
+        return None;
+      }
+      Some(SmallConstantValue::UInt8(raw.to_vec()))
+    }
+    _ => None,
+  }
+}
+
+/// Converts an IEEE-754 binary16 bit pattern to `f32` without external dependencies.
+fn f16_to_f32(bits: u16) -> f32 {
+  let sign = u32::from((bits >> 15) & 1) << 31;
+  let exp = u32::from((bits >> 10) & 0x1f);
+  let frac = u32::from(bits & 0x03ff);
+
+  let f32_bits = if exp == 0 {
+    if frac == 0 {
+      sign
+    } else {
+      // Subnormal: normalize mantissa.
+      let mut m = frac;
+      let mut e: i32 = -14;
+      while (m & 0x0400) == 0 {
+        m <<= 1;
+        e -= 1;
+      }
+      m &= 0x03ff;
+      let exp32 = u32::try_from(e + 127).unwrap_or(0);
+      sign | (exp32 << 23) | (m << 13)
+    }
+  } else if exp == 0x1f {
+    // Inf or NaN.
+    sign | (0xff << 23) | (frac << 13)
+  } else {
+    sign | ((exp + 112) << 23) | (frac << 13)
+  };
+  f32::from_bits(f32_bits)
 }
 
 fn parse_operator<'a>(
@@ -904,20 +1230,385 @@ fn push_sg_ref(refs: &mut Vec<SubgraphRef>, kind: SubgraphCallKind, raw_idx: i32
   }
 }
 
+fn push_sg_ref_u32(refs: &mut Vec<SubgraphRef>, kind: SubgraphCallKind, raw_idx: u32) {
+  if let Ok(idx) = usize::try_from(raw_idx) {
+    refs.push(SubgraphRef {
+      kind,
+      subgraph_index: idx,
+    });
+  }
+}
+
+fn vec_i32(v: Option<flatbuffers::Vector<'_, i32>>) -> Vec<i32> {
+  v.map_or_else(Vec::new, |items| items.iter().collect())
+}
+
+fn vec_i64(v: Option<flatbuffers::Vector<'_, i64>>) -> Vec<i64> {
+  v.map_or_else(Vec::new, |items| items.iter().collect())
+}
+
+fn vec_f32(v: Option<flatbuffers::Vector<'_, f32>>) -> Vec<f32> {
+  v.map_or_else(Vec::new, |items| items.iter().collect())
+}
+
+fn vec_bool(v: Option<flatbuffers::Vector<'_, bool>>) -> Vec<bool> {
+  v.map_or_else(Vec::new, |items| items.iter().collect())
+}
+
+fn vec_precision(
+  v: Option<flatbuffers::Vector<'_, tflite::StablehloPrecisionConfig>>,
+) -> Vec<String> {
+  v.map_or_else(Vec::new, |items| {
+    items
+      .iter()
+      .map(|p| {
+        p.variant_name()
+          .map_or_else(|| format!("UNKNOWN({})", p.0), str::to_owned)
+      })
+      .collect()
+  })
+}
+
+#[allow(clippy::too_many_lines)]
 fn extract_builtin_options_1(
   raw_op: tflite::Operator<'_>,
   ty: tflite::BuiltinOptions,
   subgraph_refs: &mut Vec<SubgraphRef>,
 ) -> Option<Value> {
   match ty {
-    tflite::BuiltinOptions::CallOnceOptions => {
-      let o = raw_op.builtin_options_as_call_once_options()?;
-      push_sg_ref(
-        subgraph_refs,
-        SubgraphCallKind::CallOnceInit,
-        o.init_subgraph_index(),
+    tflite::BuiltinOptions::Conv2DOptions => {
+      let o = raw_op.builtin_options_as_conv_2_doptions()?;
+      Some(json!({
+        "padding": o.padding().variant_name(),
+        "stride_w": o.stride_w(),
+        "stride_h": o.stride_h(),
+        "dilation_w_factor": o.dilation_w_factor(),
+        "dilation_h_factor": o.dilation_h_factor(),
+        "fused_activation_function": o.fused_activation_function().variant_name(),
+        "quantized_bias_type": tensor_type_name(o.quantized_bias_type()),
+      }))
+    }
+    tflite::BuiltinOptions::DepthwiseConv2DOptions => {
+      let o = raw_op.builtin_options_as_depthwise_conv_2_doptions()?;
+      Some(json!({
+        "padding": o.padding().variant_name(),
+        "stride_w": o.stride_w(),
+        "stride_h": o.stride_h(),
+        "depth_multiplier": o.depth_multiplier(),
+        "dilation_w_factor": o.dilation_w_factor(),
+        "dilation_h_factor": o.dilation_h_factor(),
+        "fused_activation_function": o.fused_activation_function().variant_name(),
+      }))
+    }
+    tflite::BuiltinOptions::ConcatEmbeddingsOptions => {
+      let o = raw_op.builtin_options_as_concat_embeddings_options()?;
+      Some(json!({
+        "num_channels": o.num_channels(),
+        "num_columns_per_channel": vec_i32(o.num_columns_per_channel()),
+        "embedding_dim_per_channel": vec_i32(o.embedding_dim_per_channel()),
+      }))
+    }
+    tflite::BuiltinOptions::LSHProjectionOptions => {
+      let o = raw_op.builtin_options_as_lshprojection_options()?;
+      Some(json!({ "type": o.type_().variant_name() }))
+    }
+    tflite::BuiltinOptions::Pool2DOptions => {
+      let o = raw_op.builtin_options_as_pool_2_doptions()?;
+      Some(json!({
+        "padding": o.padding().variant_name(),
+        "stride_w": o.stride_w(),
+        "stride_h": o.stride_h(),
+        "filter_width": o.filter_width(),
+        "filter_height": o.filter_height(),
+        "fused_activation_function": o.fused_activation_function().variant_name(),
+      }))
+    }
+    tflite::BuiltinOptions::SVDFOptions => {
+      let o = raw_op.builtin_options_as_svdfoptions()?;
+      Some(json!({
+        "rank": o.rank(),
+        "fused_activation_function": o.fused_activation_function().variant_name(),
+        "asymmetric_quantize_inputs": o.asymmetric_quantize_inputs(),
+      }))
+    }
+    tflite::BuiltinOptions::RNNOptions => {
+      let o = raw_op.builtin_options_as_rnnoptions()?;
+      Some(json!({
+        "fused_activation_function": o.fused_activation_function().variant_name(),
+        "asymmetric_quantize_inputs": o.asymmetric_quantize_inputs(),
+      }))
+    }
+    tflite::BuiltinOptions::FullyConnectedOptions => {
+      let o = raw_op.builtin_options_as_fully_connected_options()?;
+      let mut map = Map::new();
+      map.insert(
+        "fused_activation_function".to_owned(),
+        json!(o.fused_activation_function().variant_name()),
       );
-      Some(json!({ "init_subgraph_index": o.init_subgraph_index() }))
+      map.insert(
+        "weights_format".to_owned(),
+        json!(o.weights_format().variant_name()),
+      );
+      map.insert("keep_num_dims".to_owned(), json!(o.keep_num_dims()));
+      map.insert(
+        "asymmetric_quantize_inputs".to_owned(),
+        json!(o.asymmetric_quantize_inputs()),
+      );
+      map.insert(
+        "quantized_bias_type".to_owned(),
+        json!(tensor_type_name(o.quantized_bias_type())),
+      );
+      if let Some(qs) = o.quant_spec().filter(|v| !v.is_empty()) {
+        map.insert(
+          "quant_spec".to_owned(),
+          json!(decode_custom_options_bytes(qs.bytes())),
+        );
+      }
+      Some(Value::Object(map))
+    }
+    tflite::BuiltinOptions::SoftmaxOptions => {
+      let o = raw_op.builtin_options_as_softmax_options()?;
+      Some(json!({ "beta": o.beta() }))
+    }
+    tflite::BuiltinOptions::ConcatenationOptions => {
+      let o = raw_op.builtin_options_as_concatenation_options()?;
+      Some(json!({
+        "axis": o.axis(),
+        "fused_activation_function": o.fused_activation_function().variant_name(),
+      }))
+    }
+    tflite::BuiltinOptions::AddOptions => {
+      let o = raw_op.builtin_options_as_add_options()?;
+      Some(json!({
+        "fused_activation_function": o.fused_activation_function().variant_name(),
+        "pot_scale_int16": o.pot_scale_int16(),
+      }))
+    }
+    tflite::BuiltinOptions::L2NormOptions => {
+      let o = raw_op.builtin_options_as_l2_norm_options()?;
+      Some(json!({
+        "fused_activation_function": o.fused_activation_function().variant_name(),
+      }))
+    }
+    tflite::BuiltinOptions::LocalResponseNormalizationOptions => {
+      let o = raw_op.builtin_options_as_local_response_normalization_options()?;
+      Some(json!({
+        "radius": o.radius(),
+        "bias": o.bias(),
+        "alpha": o.alpha(),
+        "beta": o.beta(),
+      }))
+    }
+    tflite::BuiltinOptions::LSTMOptions => {
+      let o = raw_op.builtin_options_as_lstmoptions()?;
+      Some(json!({
+        "fused_activation_function": o.fused_activation_function().variant_name(),
+        "cell_clip": o.cell_clip(),
+        "proj_clip": o.proj_clip(),
+        "kernel_type": o.kernel_type().variant_name(),
+        "asymmetric_quantize_inputs": o.asymmetric_quantize_inputs(),
+      }))
+    }
+    tflite::BuiltinOptions::ResizeBilinearOptions => {
+      let o = raw_op.builtin_options_as_resize_bilinear_options()?;
+      Some(json!({
+        "align_corners": o.align_corners(),
+        "half_pixel_centers": o.half_pixel_centers(),
+      }))
+    }
+    tflite::BuiltinOptions::CallOptions => {
+      let o = raw_op.builtin_options_as_call_options()?;
+      push_sg_ref_u32(subgraph_refs, SubgraphCallKind::Call, o.subgraph());
+      Some(json!({ "subgraph": o.subgraph() }))
+    }
+    tflite::BuiltinOptions::ReshapeOptions => {
+      let o = raw_op.builtin_options_as_reshape_options()?;
+      Some(json!({ "new_shape": vec_i32(o.new_shape()) }))
+    }
+    tflite::BuiltinOptions::SkipGramOptions => {
+      let o = raw_op.builtin_options_as_skip_gram_options()?;
+      Some(json!({
+        "ngram_size": o.ngram_size(),
+        "max_skip_size": o.max_skip_size(),
+        "include_all_ngrams": o.include_all_ngrams(),
+      }))
+    }
+    tflite::BuiltinOptions::SpaceToDepthOptions => {
+      let o = raw_op.builtin_options_as_space_to_depth_options()?;
+      Some(json!({ "block_size": o.block_size() }))
+    }
+    tflite::BuiltinOptions::EmbeddingLookupSparseOptions => {
+      let o = raw_op.builtin_options_as_embedding_lookup_sparse_options()?;
+      Some(json!({ "combiner": o.combiner().variant_name() }))
+    }
+    tflite::BuiltinOptions::MulOptions => {
+      let o = raw_op.builtin_options_as_mul_options()?;
+      Some(json!({
+        "fused_activation_function": o.fused_activation_function().variant_name(),
+      }))
+    }
+    tflite::BuiltinOptions::GatherOptions => {
+      let o = raw_op.builtin_options_as_gather_options()?;
+      Some(json!({ "axis": o.axis(), "batch_dims": o.batch_dims() }))
+    }
+    tflite::BuiltinOptions::ReducerOptions => {
+      let o = raw_op.builtin_options_as_reducer_options()?;
+      Some(json!({ "keep_dims": o.keep_dims() }))
+    }
+    tflite::BuiltinOptions::SubOptions => {
+      let o = raw_op.builtin_options_as_sub_options()?;
+      Some(json!({
+        "fused_activation_function": o.fused_activation_function().variant_name(),
+        "pot_scale_int16": o.pot_scale_int16(),
+      }))
+    }
+    tflite::BuiltinOptions::DivOptions => {
+      let o = raw_op.builtin_options_as_div_options()?;
+      Some(json!({
+        "fused_activation_function": o.fused_activation_function().variant_name(),
+      }))
+    }
+    tflite::BuiltinOptions::SqueezeOptions => {
+      let o = raw_op.builtin_options_as_squeeze_options()?;
+      Some(json!({ "squeeze_dims": vec_i32(o.squeeze_dims()) }))
+    }
+    tflite::BuiltinOptions::SequenceRNNOptions => {
+      let o = raw_op.builtin_options_as_sequence_rnnoptions()?;
+      Some(json!({
+        "time_major": o.time_major(),
+        "fused_activation_function": o.fused_activation_function().variant_name(),
+        "asymmetric_quantize_inputs": o.asymmetric_quantize_inputs(),
+      }))
+    }
+    tflite::BuiltinOptions::StridedSliceOptions => {
+      let o = raw_op.builtin_options_as_strided_slice_options()?;
+      Some(json!({
+        "begin_mask": o.begin_mask(),
+        "end_mask": o.end_mask(),
+        "ellipsis_mask": o.ellipsis_mask(),
+        "new_axis_mask": o.new_axis_mask(),
+        "shrink_axis_mask": o.shrink_axis_mask(),
+        "offset": o.offset(),
+      }))
+    }
+    tflite::BuiltinOptions::SplitOptions => {
+      let o = raw_op.builtin_options_as_split_options()?;
+      Some(json!({ "num_splits": o.num_splits() }))
+    }
+    tflite::BuiltinOptions::CastOptions => {
+      let o = raw_op.builtin_options_as_cast_options()?;
+      Some(json!({
+        "in_data_type": tensor_type_name(o.in_data_type()),
+        "out_data_type": tensor_type_name(o.out_data_type()),
+      }))
+    }
+    tflite::BuiltinOptions::ArgMaxOptions => {
+      let o = raw_op.builtin_options_as_arg_max_options()?;
+      Some(json!({ "output_type": tensor_type_name(o.output_type()) }))
+    }
+    tflite::BuiltinOptions::TransposeConvOptions => {
+      let o = raw_op.builtin_options_as_transpose_conv_options()?;
+      Some(json!({
+        "padding": o.padding().variant_name(),
+        "stride_w": o.stride_w(),
+        "stride_h": o.stride_h(),
+        "fused_activation_function": o.fused_activation_function().variant_name(),
+        "quantized_bias_type": tensor_type_name(o.quantized_bias_type()),
+      }))
+    }
+    tflite::BuiltinOptions::SparseToDenseOptions => {
+      let o = raw_op.builtin_options_as_sparse_to_dense_options()?;
+      Some(json!({ "validate_indices": o.validate_indices() }))
+    }
+    tflite::BuiltinOptions::ShapeOptions => {
+      let o = raw_op.builtin_options_as_shape_options()?;
+      Some(json!({ "out_type": tensor_type_name(o.out_type()) }))
+    }
+    tflite::BuiltinOptions::ArgMinOptions => {
+      let o = raw_op.builtin_options_as_arg_min_options()?;
+      Some(json!({ "output_type": tensor_type_name(o.output_type()) }))
+    }
+    tflite::BuiltinOptions::FakeQuantOptions => {
+      let o = raw_op.builtin_options_as_fake_quant_options()?;
+      Some(json!({
+        "min": o.min(),
+        "max": o.max(),
+        "num_bits": o.num_bits(),
+        "narrow_range": o.narrow_range(),
+      }))
+    }
+    tflite::BuiltinOptions::PackOptions => {
+      let o = raw_op.builtin_options_as_pack_options()?;
+      Some(json!({ "values_count": o.values_count(), "axis": o.axis() }))
+    }
+    tflite::BuiltinOptions::OneHotOptions => {
+      let o = raw_op.builtin_options_as_one_hot_options()?;
+      Some(json!({ "axis": o.axis() }))
+    }
+    tflite::BuiltinOptions::UnpackOptions => {
+      let o = raw_op.builtin_options_as_unpack_options()?;
+      Some(json!({ "num": o.num(), "axis": o.axis() }))
+    }
+    tflite::BuiltinOptions::BidirectionalSequenceLSTMOptions => {
+      let o = raw_op.builtin_options_as_bidirectional_sequence_lstmoptions()?;
+      Some(json!({
+        "fused_activation_function": o.fused_activation_function().variant_name(),
+        "cell_clip": o.cell_clip(),
+        "proj_clip": o.proj_clip(),
+        "merge_outputs": o.merge_outputs(),
+        "time_major": o.time_major(),
+        "asymmetric_quantize_inputs": o.asymmetric_quantize_inputs(),
+      }))
+    }
+    tflite::BuiltinOptions::BidirectionalSequenceRNNOptions => {
+      let o = raw_op.builtin_options_as_bidirectional_sequence_rnnoptions()?;
+      Some(json!({
+        "time_major": o.time_major(),
+        "fused_activation_function": o.fused_activation_function().variant_name(),
+        "merge_outputs": o.merge_outputs(),
+        "asymmetric_quantize_inputs": o.asymmetric_quantize_inputs(),
+      }))
+    }
+    tflite::BuiltinOptions::UnidirectionalSequenceLSTMOptions => {
+      let o = raw_op.builtin_options_as_unidirectional_sequence_lstmoptions()?;
+      Some(json!({
+        "fused_activation_function": o.fused_activation_function().variant_name(),
+        "cell_clip": o.cell_clip(),
+        "proj_clip": o.proj_clip(),
+        "time_major": o.time_major(),
+        "asymmetric_quantize_inputs": o.asymmetric_quantize_inputs(),
+        "diagonal_recurrent_tensors": o.diagonal_recurrent_tensors(),
+      }))
+    }
+    tflite::BuiltinOptions::ResizeNearestNeighborOptions => {
+      let o = raw_op.builtin_options_as_resize_nearest_neighbor_options()?;
+      Some(json!({
+        "align_corners": o.align_corners(),
+        "half_pixel_centers": o.half_pixel_centers(),
+      }))
+    }
+    tflite::BuiltinOptions::LeakyReluOptions => {
+      let o = raw_op.builtin_options_as_leaky_relu_options()?;
+      Some(json!({ "alpha": o.alpha() }))
+    }
+    tflite::BuiltinOptions::MirrorPadOptions => {
+      let o = raw_op.builtin_options_as_mirror_pad_options()?;
+      Some(json!({ "mode": o.mode().variant_name() }))
+    }
+    tflite::BuiltinOptions::SplitVOptions => {
+      let o = raw_op.builtin_options_as_split_voptions()?;
+      Some(json!({ "num_splits": o.num_splits() }))
+    }
+    tflite::BuiltinOptions::UniqueOptions => {
+      let o = raw_op.builtin_options_as_unique_options()?;
+      Some(json!({ "idx_out_type": tensor_type_name(o.idx_out_type()) }))
+    }
+    tflite::BuiltinOptions::ReverseSequenceOptions => {
+      let o = raw_op.builtin_options_as_reverse_sequence_options()?;
+      Some(json!({
+        "seq_dim": o.seq_dim(),
+        "batch_dim": o.batch_dim(),
+      }))
     }
     tflite::BuiltinOptions::IfOptions => {
       let o = raw_op.builtin_options_as_if_options()?;
@@ -953,14 +1644,9 @@ fn extract_builtin_options_1(
         "body_subgraph_index": o.body_subgraph_index(),
       }))
     }
-    tflite::BuiltinOptions::FullyConnectedOptions => {
-      let o = raw_op.builtin_options_as_fully_connected_options()?;
-      Some(json!({
-        "fused_activation_function": o.fused_activation_function().variant_name(),
-        "weights_format": o.weights_format().variant_name(),
-        "keep_num_dims": o.keep_num_dims(),
-        "asymmetric_quantize_inputs": o.asymmetric_quantize_inputs(),
-      }))
+    tflite::BuiltinOptions::DepthToSpaceOptions => {
+      let o = raw_op.builtin_options_as_depth_to_space_options()?;
+      Some(json!({ "block_size": o.block_size() }))
     }
     tflite::BuiltinOptions::BatchMatMulOptions => {
       let o = raw_op.builtin_options_as_batch_mat_mul_options()?;
@@ -970,59 +1656,71 @@ fn extract_builtin_options_1(
         "asymmetric_quantize_inputs": o.asymmetric_quantize_inputs(),
       }))
     }
-    tflite::BuiltinOptions::Conv2DOptions => {
-      let o = raw_op.builtin_options_as_conv_2_doptions()?;
+    tflite::BuiltinOptions::CumsumOptions => {
+      let o = raw_op.builtin_options_as_cumsum_options()?;
+      Some(json!({
+        "exclusive": o.exclusive(),
+        "reverse": o.reverse(),
+      }))
+    }
+    tflite::BuiltinOptions::CallOnceOptions => {
+      let o = raw_op.builtin_options_as_call_once_options()?;
+      push_sg_ref(
+        subgraph_refs,
+        SubgraphCallKind::CallOnceInit,
+        o.init_subgraph_index(),
+      );
+      Some(json!({ "init_subgraph_index": o.init_subgraph_index() }))
+    }
+    tflite::BuiltinOptions::Conv3DOptions => {
+      let o = raw_op.builtin_options_as_conv_3_doptions()?;
       Some(json!({
         "padding": o.padding().variant_name(),
+        "stride_d": o.stride_d(),
         "stride_w": o.stride_w(),
         "stride_h": o.stride_h(),
+        "dilation_d_factor": o.dilation_d_factor(),
         "dilation_w_factor": o.dilation_w_factor(),
         "dilation_h_factor": o.dilation_h_factor(),
         "fused_activation_function": o.fused_activation_function().variant_name(),
       }))
     }
-    tflite::BuiltinOptions::SoftmaxOptions => {
-      let o = raw_op.builtin_options_as_softmax_options()?;
-      Some(json!({ "beta": o.beta() }))
-    }
-    tflite::BuiltinOptions::ReshapeOptions => {
-      let o = raw_op.builtin_options_as_reshape_options()?;
-      let new_shape: Vec<i32> = o.new_shape().map_or_else(Vec::new, |v| v.iter().collect());
-      Some(json!({ "new_shape": new_shape }))
-    }
-    tflite::BuiltinOptions::GatherOptions => {
-      let o = raw_op.builtin_options_as_gather_options()?;
-      Some(json!({ "axis": o.axis(), "batch_dims": o.batch_dims() }))
-    }
-    tflite::BuiltinOptions::ConcatenationOptions => {
-      let o = raw_op.builtin_options_as_concatenation_options()?;
+    tflite::BuiltinOptions::HashtableOptions => {
+      let o = raw_op.builtin_options_as_hashtable_options()?;
       Some(json!({
-        "axis": o.axis(),
-        "fused_activation_function": o.fused_activation_function().variant_name(),
+        "table_id": o.table_id(),
+        "key_dtype": tensor_type_name(o.key_dtype()),
+        "value_dtype": tensor_type_name(o.value_dtype()),
       }))
     }
-    tflite::BuiltinOptions::PackOptions => {
-      let o = raw_op.builtin_options_as_pack_options()?;
-      Some(json!({ "values_count": o.values_count(), "axis": o.axis() }))
-    }
-    tflite::BuiltinOptions::SplitOptions => {
-      let o = raw_op.builtin_options_as_split_options()?;
-      Some(json!({ "num_splits": o.num_splits() }))
-    }
-    tflite::BuiltinOptions::StridedSliceOptions => {
-      let o = raw_op.builtin_options_as_strided_slice_options()?;
+    tflite::BuiltinOptions::VarHandleOptions => {
+      let o = raw_op.builtin_options_as_var_handle_options()?;
       Some(json!({
-        "begin_mask": o.begin_mask(),
-        "end_mask": o.end_mask(),
-        "ellipsis_mask": o.ellipsis_mask(),
-        "new_axis_mask": o.new_axis_mask(),
-        "shrink_axis_mask": o.shrink_axis_mask(),
+        "container": o.container(),
+        "shared_name": o.shared_name(),
       }))
     }
+    tflite::BuiltinOptions::RandomOptions => {
+      let o = raw_op.builtin_options_as_random_options()?;
+      Some(json!({
+        "seed": o.seed(),
+        "seed2": o.seed2(),
+      }))
+    }
+    tflite::BuiltinOptions::BucketizeOptions => {
+      let o = raw_op.builtin_options_as_bucketize_options()?;
+      Some(json!({ "boundaries": vec_f32(o.boundaries()) }))
+    }
+    tflite::BuiltinOptions::GeluOptions => {
+      let o = raw_op.builtin_options_as_gelu_options()?;
+      Some(json!({ "approximate": o.approximate() }))
+    }
+    // Remaining 66 BuiltinOptions variants are empty schema marker tables with zero fields.
     _ => None,
   }
 }
 
+#[allow(clippy::too_many_lines)]
 fn extract_builtin_options_2(
   raw_op: tflite::Operator<'_>,
   ty: tflite::BuiltinOptions2,
@@ -1030,6 +1728,193 @@ fn extract_builtin_options_2(
   composite: &mut Option<CompositeInfo>,
 ) -> Option<Value> {
   match ty {
+    tflite::BuiltinOptions2::StablehloConcatenateOptions => {
+      let o = raw_op.builtin_options_2_as_stablehlo_concatenate_options()?;
+      Some(json!({ "dimension": o.dimension() }))
+    }
+    tflite::BuiltinOptions2::StablehloBroadcastInDimOptions => {
+      let o = raw_op.builtin_options_2_as_stablehlo_broadcast_in_dim_options()?;
+      Some(json!({ "broadcast_dimensions": vec_i64(o.broadcast_dimensions()) }))
+    }
+    tflite::BuiltinOptions2::StablehloSliceOptions => {
+      let o = raw_op.builtin_options_2_as_stablehlo_slice_options()?;
+      Some(json!({
+        "start_indices": vec_i64(o.start_indices()),
+        "limit_indices": vec_i64(o.limit_indices()),
+        "strides": vec_i64(o.strides()),
+      }))
+    }
+    tflite::BuiltinOptions2::StablehloConvolutionOptions => {
+      let o = raw_op.builtin_options_2_as_stablehlo_convolution_options()?;
+      Some(json!({
+        "window_strides": vec_i64(o.window_strides()),
+        "padding": vec_i64(o.padding()),
+        "lhs_dilation": vec_i64(o.lhs_dilation()),
+        "rhs_dilation": vec_i64(o.rhs_dilation()),
+        "window_reversal": vec_bool(o.window_reversal()),
+        "input_batch_dimension": o.input_batch_dimension(),
+        "input_feature_dimension": o.input_feature_dimension(),
+        "input_spatial_dimensions": vec_i64(o.input_spatial_dimensions()),
+        "kernel_input_feature_dimension": o.kernel_input_feature_dimension(),
+        "kernel_output_feature_dimension": o.kernel_output_feature_dimension(),
+        "kernel_spatial_dimensions": vec_i64(o.kernel_spatial_dimensions()),
+        "output_batch_dimension": o.output_batch_dimension(),
+        "output_feature_dimension": o.output_feature_dimension(),
+        "output_spatial_dimensions": vec_i64(o.output_spatial_dimensions()),
+        "feature_group_count": o.feature_group_count(),
+        "batch_group_count": o.batch_group_count(),
+        "precision_config": vec_precision(o.precision_config()),
+      }))
+    }
+    tflite::BuiltinOptions2::StablehloCustomCallOptions => {
+      let o = raw_op.builtin_options_2_as_stablehlo_custom_call_options()?;
+      let mut called = Vec::new();
+      if let Some(comps) = o.called_computations() {
+        for idx in comps {
+          called.push(idx);
+          push_sg_ref(subgraph_refs, SubgraphCallKind::CustomCall, idx);
+        }
+      }
+      let attrs = o
+        .custom_attributes()
+        .filter(|v| !v.is_empty())
+        .map(|v| decode_custom_options_bytes(v.bytes()));
+      Some(json!({
+        "call_target_name": o.call_target_name(),
+        "has_side_effect": o.has_side_effect(),
+        "backend_config": o.backend_config(),
+        "api_version": o.api_version(),
+        "called_computations": called,
+        "custom_attributes": attrs,
+      }))
+    }
+    tflite::BuiltinOptions2::StablehloReduceOptions => {
+      let o = raw_op.builtin_options_2_as_stablehlo_reduce_options()?;
+      push_sg_ref(
+        subgraph_refs,
+        SubgraphCallKind::ReduceBody,
+        o.body_subgraph_index(),
+      );
+      Some(json!({
+        "dimensions": vec_i64(o.dimensions()),
+        "body_subgraph_index": o.body_subgraph_index(),
+      }))
+    }
+    tflite::BuiltinOptions2::StablehloScatterOptions => {
+      let o = raw_op.builtin_options_2_as_stablehlo_scatter_options()?;
+      push_sg_ref(
+        subgraph_refs,
+        SubgraphCallKind::ScatterUpdate,
+        o.update_computation_subgraph_index(),
+      );
+      Some(json!({
+        "indices_are_sorted": o.indices_are_sorted(),
+        "update_window_dims": vec_i64(o.update_window_dims()),
+        "inserted_window_dims": vec_i64(o.inserted_window_dims()),
+        "scatter_dims_to_operand_dims": vec_i64(o.scatter_dims_to_operand_dims()),
+        "index_vector_dim": o.index_vector_dim(),
+        "unique_indices": o.unique_indices(),
+        "update_computation_subgraph_index": o.update_computation_subgraph_index(),
+      }))
+    }
+    tflite::BuiltinOptions2::StablehloCompareOptions => {
+      let o = raw_op.builtin_options_2_as_stablehlo_compare_options()?;
+      Some(json!({
+        "comparison_direction": o.comparison_direction().variant_name(),
+        "compare_type": o.compare_type().variant_name(),
+      }))
+    }
+    tflite::BuiltinOptions2::StablehloDynamicSliceOptions => {
+      let o = raw_op.builtin_options_2_as_stablehlo_dynamic_slice_options()?;
+      Some(json!({ "slice_sizes": vec_i64(o.slice_sizes()) }))
+    }
+    tflite::BuiltinOptions2::StablehloPadOptions => {
+      let o = raw_op.builtin_options_2_as_stablehlo_pad_options()?;
+      Some(json!({
+        "edge_padding_low": vec_i64(o.edge_padding_low()),
+        "edge_padding_high": vec_i64(o.edge_padding_high()),
+        "interior_padding": vec_i64(o.interior_padding()),
+      }))
+    }
+    tflite::BuiltinOptions2::StablehloIotaOptions => {
+      let o = raw_op.builtin_options_2_as_stablehlo_iota_options()?;
+      Some(json!({ "iota_dimension": o.iota_dimension() }))
+    }
+    tflite::BuiltinOptions2::StablehloDotGeneralOptions => {
+      let o = raw_op.builtin_options_2_as_stablehlo_dot_general_options()?;
+      Some(json!({
+        "lhs_batching_dimensions": vec_i64(o.lhs_batching_dimensions()),
+        "rhs_batching_dimensions": vec_i64(o.rhs_batching_dimensions()),
+        "lhs_contracting_dimensions": vec_i64(o.lhs_contracting_dimensions()),
+        "rhs_contracting_dimensions": vec_i64(o.rhs_contracting_dimensions()),
+        "precision_config": vec_precision(o.precision_config()),
+      }))
+    }
+    tflite::BuiltinOptions2::StablehloReduceWindowOptions => {
+      let o = raw_op.builtin_options_2_as_stablehlo_reduce_window_options()?;
+      push_sg_ref(
+        subgraph_refs,
+        SubgraphCallKind::ReduceWindowBody,
+        o.body_subgraph_index(),
+      );
+      Some(json!({
+        "window_dimensions": vec_i64(o.window_dimensions()),
+        "window_strides": vec_i64(o.window_strides()),
+        "base_dilations": vec_i64(o.base_dilations()),
+        "window_dilations": vec_i64(o.window_dilations()),
+        "padding": vec_i64(o.padding()),
+        "body_subgraph_index": o.body_subgraph_index(),
+      }))
+    }
+    tflite::BuiltinOptions2::StablehloSortOptions => {
+      let o = raw_op.builtin_options_2_as_stablehlo_sort_options()?;
+      push_sg_ref(
+        subgraph_refs,
+        SubgraphCallKind::SortComparator,
+        o.comparator_subgraph_index(),
+      );
+      Some(json!({
+        "dimension": o.dimension(),
+        "is_stable": o.is_stable(),
+        "comparator_subgraph_index": o.comparator_subgraph_index(),
+      }))
+    }
+    tflite::BuiltinOptions2::StablehloWhileOptions => {
+      let o = raw_op.builtin_options_2_as_stablehlo_while_options()?;
+      push_sg_ref(
+        subgraph_refs,
+        SubgraphCallKind::WhileCond,
+        o.cond_subgraph_index(),
+      );
+      push_sg_ref(
+        subgraph_refs,
+        SubgraphCallKind::WhileBody,
+        o.body_subgraph_index(),
+      );
+      Some(json!({
+        "cond_subgraph_index": o.cond_subgraph_index(),
+        "body_subgraph_index": o.body_subgraph_index(),
+      }))
+    }
+    tflite::BuiltinOptions2::StablehloGatherOptions => {
+      let o = raw_op.builtin_options_2_as_stablehlo_gather_options()?;
+      Some(json!({
+        "offset_dims": vec_i64(o.offset_dims()),
+        "collapsed_slice_dims": vec_i64(o.collapsed_slice_dims()),
+        "start_index_map": vec_i64(o.start_index_map()),
+        "index_vector_dim": o.index_vector_dim(),
+        "slice_sizes": vec_i64(o.slice_sizes()),
+        "indices_are_sorted": o.indices_are_sorted(),
+      }))
+    }
+    tflite::BuiltinOptions2::StablehloTransposeOptions => {
+      let o = raw_op.builtin_options_2_as_stablehlo_transpose_options()?;
+      Some(json!({ "permutation": vec_i64(o.permutation()) }))
+    }
+    tflite::BuiltinOptions2::StablehloRngBitGeneratorOptions => {
+      let o = raw_op.builtin_options_2_as_stablehlo_rng_bit_generator_options()?;
+      Some(json!({ "algorithm": o.algorithm().variant_name() }))
+    }
     tflite::BuiltinOptions2::StableHLOCompositeOptions => {
       let o = raw_op.builtin_options_2_as_stable_hlocomposite_options()?;
       let name = o.name().unwrap_or_default().to_owned();
@@ -1059,94 +1944,6 @@ fn extract_builtin_options_2(
         "decomposition_subgraph_index": raw_decomp,
       }))
     }
-    tflite::BuiltinOptions2::StablehloWhileOptions => {
-      let o = raw_op.builtin_options_2_as_stablehlo_while_options()?;
-      push_sg_ref(
-        subgraph_refs,
-        SubgraphCallKind::WhileCond,
-        o.cond_subgraph_index(),
-      );
-      push_sg_ref(
-        subgraph_refs,
-        SubgraphCallKind::WhileBody,
-        o.body_subgraph_index(),
-      );
-      Some(json!({
-        "cond_subgraph_index": o.cond_subgraph_index(),
-        "body_subgraph_index": o.body_subgraph_index(),
-      }))
-    }
-    tflite::BuiltinOptions2::StablehloCustomCallOptions => {
-      let o = raw_op.builtin_options_2_as_stablehlo_custom_call_options()?;
-      let mut called = Vec::new();
-      if let Some(comps) = o.called_computations() {
-        for idx in comps {
-          called.push(idx);
-          push_sg_ref(subgraph_refs, SubgraphCallKind::CustomCall, idx);
-        }
-      }
-      let attrs = o
-        .custom_attributes()
-        .filter(|v| !v.is_empty())
-        .map(|v| decode_custom_options_bytes(v.bytes()));
-      Some(json!({
-        "call_target_name": o.call_target_name(),
-        "has_side_effect": o.has_side_effect(),
-        "backend_config": o.backend_config(),
-        "called_computations": called,
-        "custom_attributes": attrs,
-      }))
-    }
-    tflite::BuiltinOptions2::StablehloReduceOptions => {
-      let o = raw_op.builtin_options_2_as_stablehlo_reduce_options()?;
-      push_sg_ref(
-        subgraph_refs,
-        SubgraphCallKind::ReduceBody,
-        o.body_subgraph_index(),
-      );
-      let dims: Vec<i64> = o.dimensions().map_or_else(Vec::new, |v| v.iter().collect());
-      Some(json!({
-        "dimensions": dims,
-        "body_subgraph_index": o.body_subgraph_index(),
-      }))
-    }
-    tflite::BuiltinOptions2::StablehloReduceWindowOptions => {
-      let o = raw_op.builtin_options_2_as_stablehlo_reduce_window_options()?;
-      push_sg_ref(
-        subgraph_refs,
-        SubgraphCallKind::ReduceWindowBody,
-        o.body_subgraph_index(),
-      );
-      Some(json!({
-        "body_subgraph_index": o.body_subgraph_index(),
-      }))
-    }
-    tflite::BuiltinOptions2::StablehloScatterOptions => {
-      let o = raw_op.builtin_options_2_as_stablehlo_scatter_options()?;
-      push_sg_ref(
-        subgraph_refs,
-        SubgraphCallKind::ScatterUpdate,
-        o.update_computation_subgraph_index(),
-      );
-      Some(json!({
-        "update_computation_subgraph_index": o.update_computation_subgraph_index(),
-        "indices_are_sorted": o.indices_are_sorted(),
-        "unique_indices": o.unique_indices(),
-      }))
-    }
-    tflite::BuiltinOptions2::StablehloSortOptions => {
-      let o = raw_op.builtin_options_2_as_stablehlo_sort_options()?;
-      push_sg_ref(
-        subgraph_refs,
-        SubgraphCallKind::SortComparator,
-        o.comparator_subgraph_index(),
-      );
-      Some(json!({
-        "dimension": o.dimension(),
-        "is_stable": o.is_stable(),
-        "comparator_subgraph_index": o.comparator_subgraph_index(),
-      }))
-    }
     tflite::BuiltinOptions2::StablehloCaseOptions => {
       let o = raw_op.builtin_options_2_as_stablehlo_case_options()?;
       let mut branches = Vec::new();
@@ -1158,33 +1955,7 @@ fn extract_builtin_options_2(
       }
       Some(json!({ "branch_subgraph_indices": branches }))
     }
-    tflite::BuiltinOptions2::StablehloDotGeneralOptions => {
-      let o = raw_op.builtin_options_2_as_stablehlo_dot_general_options()?;
-      Some(json!({
-        "lhs_batching_dimensions": o.lhs_batching_dimensions().map_or_else(Vec::new, |v| v.iter().collect()),
-        "rhs_batching_dimensions": o.rhs_batching_dimensions().map_or_else(Vec::new, |v| v.iter().collect()),
-        "lhs_contracting_dimensions": o.lhs_contracting_dimensions().map_or_else(Vec::new, |v| v.iter().collect()),
-        "rhs_contracting_dimensions": o.rhs_contracting_dimensions().map_or_else(Vec::new, |v| v.iter().collect()),
-      }))
-    }
-    tflite::BuiltinOptions2::StablehloTransposeOptions => {
-      let o = raw_op.builtin_options_2_as_stablehlo_transpose_options()?;
-      let perm: Vec<i64> = o
-        .permutation()
-        .map_or_else(Vec::new, |v| v.iter().collect());
-      Some(json!({ "permutation": perm }))
-    }
-    tflite::BuiltinOptions2::StablehloBroadcastInDimOptions => {
-      let o = raw_op.builtin_options_2_as_stablehlo_broadcast_in_dim_options()?;
-      let dims: Vec<i64> = o
-        .broadcast_dimensions()
-        .map_or_else(Vec::new, |v| v.iter().collect());
-      Some(json!({ "broadcast_dimensions": dims }))
-    }
-    tflite::BuiltinOptions2::StablehloConcatenateOptions => {
-      let o = raw_op.builtin_options_2_as_stablehlo_concatenate_options()?;
-      Some(json!({ "dimension": o.dimension() }))
-    }
+    // Remaining BuiltinOptions2 variants are empty marker tables (e.g. StablehloShiftLeftOptions).
     _ => None,
   }
 }
@@ -2348,5 +3119,612 @@ mod tests {
     assert_eq!(dag.weight_summary.external_tensor_refs, 2);
     assert_eq!(dag.weight_summary.external_bytes, 4096);
     assert_eq!(dag.weight_summary.total_unique_weight_bytes, 4160);
+  }
+
+  #[test]
+  fn decodes_model_metadata_quant_minmax_sparsity_variants_small_constants_and_options() {
+    let mut fbb = FlatBufferBuilder::new();
+
+    // Operator codes: GELU, CAST, MEAN (ReducerOptions), MUL, ADD, ARG_MAX, ONE_HOT, CALL, STABLEHLO_COMPARE
+    let oc0 = tflite::OperatorCode::create(
+      &mut fbb,
+      &tflite::OperatorCodeArgs {
+        deprecated_builtin_code: 127,
+        builtin_code: tflite::BuiltinOperator::GELU,
+        version: 1,
+        ..Default::default()
+      },
+    );
+    let oc1 = tflite::OperatorCode::create(
+      &mut fbb,
+      &tflite::OperatorCodeArgs {
+        deprecated_builtin_code: 53,
+        builtin_code: tflite::BuiltinOperator::CAST,
+        version: 1,
+        ..Default::default()
+      },
+    );
+    let oc2 = tflite::OperatorCode::create(
+      &mut fbb,
+      &tflite::OperatorCodeArgs {
+        deprecated_builtin_code: 40,
+        builtin_code: tflite::BuiltinOperator::MEAN,
+        version: 1,
+        ..Default::default()
+      },
+    );
+    let oc3 = tflite::OperatorCode::create(
+      &mut fbb,
+      &tflite::OperatorCodeArgs {
+        deprecated_builtin_code: 18,
+        builtin_code: tflite::BuiltinOperator::MUL,
+        version: 1,
+        ..Default::default()
+      },
+    );
+    let oc4 = tflite::OperatorCode::create(
+      &mut fbb,
+      &tflite::OperatorCodeArgs {
+        deprecated_builtin_code: 0,
+        builtin_code: tflite::BuiltinOperator::ADD,
+        version: 1,
+        ..Default::default()
+      },
+    );
+    let oc5 = tflite::OperatorCode::create(
+      &mut fbb,
+      &tflite::OperatorCodeArgs {
+        deprecated_builtin_code: 56,
+        builtin_code: tflite::BuiltinOperator::ARG_MAX,
+        version: 1,
+        ..Default::default()
+      },
+    );
+    let oc6 = tflite::OperatorCode::create(
+      &mut fbb,
+      &tflite::OperatorCodeArgs {
+        deprecated_builtin_code: 85,
+        builtin_code: tflite::BuiltinOperator::ONE_HOT,
+        version: 1,
+        ..Default::default()
+      },
+    );
+    let oc7 = tflite::OperatorCode::create(
+      &mut fbb,
+      &tflite::OperatorCodeArgs {
+        deprecated_builtin_code: 3,
+        builtin_code: tflite::BuiltinOperator::CALL,
+        version: 1,
+        ..Default::default()
+      },
+    );
+    let oc8 = tflite::OperatorCode::create(
+      &mut fbb,
+      &tflite::OperatorCodeArgs {
+        deprecated_builtin_code: 127,
+        builtin_code: tflite::BuiltinOperator::STABLEHLO_COMPARE,
+        version: 1,
+        ..Default::default()
+      },
+    );
+    let opcodes = fbb.create_vector(&[oc0, oc1, oc2, oc3, oc4, oc5, oc6, oc7, oc8]);
+
+    // Buffers:
+    // 0: empty
+    // 1: metadata text "1.14.0\0\0"
+    // 2: metadata FlexBuffers
+    // 3: metadata raw binary
+    // 4: tiny INT32 [1, 16, 1, 128] (16 bytes)
+    // 5: tiny FLOAT32 scalar 0.08838835 (4 bytes)
+    // 6: tiny FLOAT16 [1.0, -0.5] (4 bytes: 0x3c00, 0xb800)
+    // 7: large inline buffer (128 bytes > 64B cap -> must NOT decode inline_value!)
+    let buf0 = tflite::Buffer::create(&mut fbb, &tflite::BufferArgs::default());
+    let meta_txt_bytes = fbb.create_vector(b"1.14.0\0\0");
+    let buf1 = tflite::Buffer::create(
+      &mut fbb,
+      &tflite::BufferArgs {
+        data: Some(meta_txt_bytes),
+        ..Default::default()
+      },
+    );
+    let mut meta_flex = flexbuffers::Builder::default();
+    {
+      let mut m = meta_flex.start_map();
+      m.push("compiler", "litert-converter");
+    }
+    let meta_flex_bytes = fbb.create_vector(meta_flex.view());
+    let buf2 = tflite::Buffer::create(
+      &mut fbb,
+      &tflite::BufferArgs {
+        data: Some(meta_flex_bytes),
+        ..Default::default()
+      },
+    );
+    let meta_bin_bytes = fbb.create_vector(&[0xffu8, 0xfe, 0x00, 0x01, 0x80, 0x81]);
+    let buf3 = tflite::Buffer::create(
+      &mut fbb,
+      &tflite::BufferArgs {
+        data: Some(meta_bin_bytes),
+        ..Default::default()
+      },
+    );
+
+    let mut i32_bytes = Vec::new();
+    for v in [1i32, 16, 1, 128] {
+      i32_bytes.extend_from_slice(&v.to_le_bytes());
+    }
+    let buf4_data = fbb.create_vector(&i32_bytes);
+    let buf4 = tflite::Buffer::create(
+      &mut fbb,
+      &tflite::BufferArgs {
+        data: Some(buf4_data),
+        ..Default::default()
+      },
+    );
+
+    let scale_val = 0.088_388_35_f32;
+    let buf5_data = fbb.create_vector(&scale_val.to_le_bytes());
+    let buf5 = tflite::Buffer::create(
+      &mut fbb,
+      &tflite::BufferArgs {
+        data: Some(buf5_data),
+        ..Default::default()
+      },
+    );
+
+    let mut f16_bytes = Vec::new();
+    f16_bytes.extend_from_slice(&0x3c00u16.to_le_bytes()); // 1.0
+    f16_bytes.extend_from_slice(&0xb800u16.to_le_bytes()); // -0.5
+    let buf6_data = fbb.create_vector(&f16_bytes);
+    let buf6 = tflite::Buffer::create(
+      &mut fbb,
+      &tflite::BufferArgs {
+        data: Some(buf6_data),
+        ..Default::default()
+      },
+    );
+
+    let buf7_data = fbb.create_vector(&[0u8; 128]);
+    let buf7 = tflite::Buffer::create(
+      &mut fbb,
+      &tflite::BufferArgs {
+        data: Some(buf7_data),
+        ..Default::default()
+      },
+    );
+    let buffers = fbb.create_vector(&[buf0, buf1, buf2, buf3, buf4, buf5, buf6, buf7]);
+
+    // Model.metadata entries
+    let mn1 = fbb.create_string("min_runtime_version");
+    let m1 = tflite::Metadata::create(
+      &mut fbb,
+      &tflite::MetadataArgs {
+        name: Some(mn1),
+        buffer: 1,
+      },
+    );
+    let mn2 = fbb.create_string("converter_info");
+    let m2 = tflite::Metadata::create(
+      &mut fbb,
+      &tflite::MetadataArgs {
+        name: Some(mn2),
+        buffer: 2,
+      },
+    );
+    let mn3 = fbb.create_string("opaque_blob");
+    let m3 = tflite::Metadata::create(
+      &mut fbb,
+      &tflite::MetadataArgs {
+        name: Some(mn3),
+        buffer: 3,
+      },
+    );
+    let metadata = fbb.create_vector(&[m1, m2, m3]);
+
+    // Tensor 0: QuantizationParameters with min/max + SparsityParameters
+    let q_min = fbb.create_vector(&[-6.0f32]);
+    let q_max = fbb.create_vector(&[6.0f32]);
+    let q_scale = fbb.create_vector(&[0.05f32]);
+    let q_zp = fbb.create_vector(&[0i64]);
+    let quant0 = tflite::QuantizationParameters::create(
+      &mut fbb,
+      &tflite::QuantizationParametersArgs {
+        min: Some(q_min),
+        max: Some(q_max),
+        scale: Some(q_scale),
+        zero_point: Some(q_zp),
+        ..Default::default()
+      },
+    );
+    let sp_order = fbb.create_vector(&[0i32, 1]);
+    let sp_block = fbb.create_vector(&[1i32, 4]);
+    let dm0 = tflite::DimensionMetadata::create(
+      &mut fbb,
+      &tflite::DimensionMetadataArgs {
+        format: tflite::DimensionType::DENSE,
+        dense_size: 4,
+        ..Default::default()
+      },
+    );
+    let seg_vals = fbb.create_vector(&[0i32, 2, 4]);
+    let seg_vec = tflite::Int32Vector::create(
+      &mut fbb,
+      &tflite::Int32VectorArgs {
+        values: Some(seg_vals),
+      },
+    );
+    let idx_vals = fbb.create_vector(&[0u16, 3, 1, 5]);
+    let idx_vec = tflite::Uint16Vector::create(
+      &mut fbb,
+      &tflite::Uint16VectorArgs {
+        values: Some(idx_vals),
+      },
+    );
+    let dm1 = tflite::DimensionMetadata::create(
+      &mut fbb,
+      &tflite::DimensionMetadataArgs {
+        format: tflite::DimensionType::SPARSE_CSR,
+        dense_size: 8,
+        array_segments_type: tflite::SparseIndexVector::Int32Vector,
+        array_segments: Some(seg_vec.as_union_value()),
+        array_indices_type: tflite::SparseIndexVector::Uint16Vector,
+        array_indices: Some(idx_vec.as_union_value()),
+      },
+    );
+    let sp_dims = fbb.create_vector(&[dm0, dm1]);
+    let sparsity0 = tflite::SparsityParameters::create(
+      &mut fbb,
+      &tflite::SparsityParametersArgs {
+        traversal_order: Some(sp_order),
+        block_map: Some(sp_block),
+        dim_metadata: Some(sp_dims),
+      },
+    );
+    let t0_shape = fbb.create_vector(&[4i32, 8]);
+    let t0_name = fbb.create_string("sparse_quant");
+    let t0 = tflite::Tensor::create(
+      &mut fbb,
+      &tflite::TensorArgs {
+        shape: Some(t0_shape),
+        type_: tflite::TensorType::INT8,
+        name: Some(t0_name),
+        quantization: Some(quant0),
+        sparsity: Some(sparsity0),
+        has_rank: true,
+        ..Default::default()
+      },
+    );
+
+    // Tensor 1: VariantSubType tensor
+    let vt_shape = fbb.create_vector(&[1i32, 64]);
+    let vt = tflite::VariantSubType::create(
+      &mut fbb,
+      &tflite::VariantSubTypeArgs {
+        shape: Some(vt_shape),
+        type_: tflite::TensorType::FLOAT32,
+        has_rank: true,
+      },
+    );
+    let vts = fbb.create_vector(&[vt]);
+    let t1_name = fbb.create_string("variant_t");
+    let t1 = tflite::Tensor::create(
+      &mut fbb,
+      &tflite::TensorArgs {
+        type_: tflite::TensorType::VARIANT,
+        name: Some(t1_name),
+        variant_tensors: Some(vts),
+        ..Default::default()
+      },
+    );
+
+    // Tensor 2: tiny INT32 [4]
+    let t2_shape = fbb.create_vector(&[4i32]);
+    let t2 = tflite::Tensor::create(
+      &mut fbb,
+      &tflite::TensorArgs {
+        shape: Some(t2_shape),
+        type_: tflite::TensorType::INT32,
+        buffer: 4,
+        has_rank: true,
+        ..Default::default()
+      },
+    );
+
+    // Tensor 3: tiny FLOAT32 scalar []
+    let t3 = tflite::Tensor::create(
+      &mut fbb,
+      &tflite::TensorArgs {
+        type_: tflite::TensorType::FLOAT32,
+        buffer: 5,
+        has_rank: true,
+        ..Default::default()
+      },
+    );
+
+    // Tensor 4: tiny FLOAT16 [2]
+    let t4_shape = fbb.create_vector(&[2i32]);
+    let t4 = tflite::Tensor::create(
+      &mut fbb,
+      &tflite::TensorArgs {
+        shape: Some(t4_shape),
+        type_: tflite::TensorType::FLOAT16,
+        buffer: 6,
+        has_rank: true,
+        ..Default::default()
+      },
+    );
+
+    // Tensor 5: large inline weight [32] FLOAT32 (128 bytes > 64B cap -> inline_value = None)
+    let t5_shape = fbb.create_vector(&[32i32]);
+    let t5 = tflite::Tensor::create(
+      &mut fbb,
+      &tflite::TensorArgs {
+        shape: Some(t5_shape),
+        type_: tflite::TensorType::FLOAT32,
+        buffer: 7,
+        has_rank: true,
+        ..Default::default()
+      },
+    );
+
+    let tensors = fbb.create_vector(&[t0, t1, t2, t3, t4, t5]);
+
+    // Operators testing newly decoded BuiltinOptions / BuiltinOptions2
+    let gelu_opts =
+      tflite::GeluOptions::create(&mut fbb, &tflite::GeluOptionsArgs { approximate: true });
+    let op_gelu = tflite::Operator::create(
+      &mut fbb,
+      &tflite::OperatorArgs {
+        opcode_index: 0,
+        builtin_options_type: tflite::BuiltinOptions::GeluOptions,
+        builtin_options: Some(gelu_opts.as_union_value()),
+        ..Default::default()
+      },
+    );
+    let cast_opts = tflite::CastOptions::create(
+      &mut fbb,
+      &tflite::CastOptionsArgs {
+        in_data_type: tflite::TensorType::FLOAT16,
+        out_data_type: tflite::TensorType::FLOAT32,
+      },
+    );
+    let op_cast = tflite::Operator::create(
+      &mut fbb,
+      &tflite::OperatorArgs {
+        opcode_index: 1,
+        builtin_options_type: tflite::BuiltinOptions::CastOptions,
+        builtin_options: Some(cast_opts.as_union_value()),
+        ..Default::default()
+      },
+    );
+    let red_opts =
+      tflite::ReducerOptions::create(&mut fbb, &tflite::ReducerOptionsArgs { keep_dims: true });
+    let op_red = tflite::Operator::create(
+      &mut fbb,
+      &tflite::OperatorArgs {
+        opcode_index: 2,
+        builtin_options_type: tflite::BuiltinOptions::ReducerOptions,
+        builtin_options: Some(red_opts.as_union_value()),
+        ..Default::default()
+      },
+    );
+    let mul_opts = tflite::MulOptions::create(
+      &mut fbb,
+      &tflite::MulOptionsArgs {
+        fused_activation_function: tflite::ActivationFunctionType::RELU,
+      },
+    );
+    let op_mul = tflite::Operator::create(
+      &mut fbb,
+      &tflite::OperatorArgs {
+        opcode_index: 3,
+        builtin_options_type: tflite::BuiltinOptions::MulOptions,
+        builtin_options: Some(mul_opts.as_union_value()),
+        ..Default::default()
+      },
+    );
+    let add_opts = tflite::AddOptions::create(
+      &mut fbb,
+      &tflite::AddOptionsArgs {
+        fused_activation_function: tflite::ActivationFunctionType::NONE,
+        pot_scale_int16: true,
+      },
+    );
+    let op_add = tflite::Operator::create(
+      &mut fbb,
+      &tflite::OperatorArgs {
+        opcode_index: 4,
+        builtin_options_type: tflite::BuiltinOptions::AddOptions,
+        builtin_options: Some(add_opts.as_union_value()),
+        ..Default::default()
+      },
+    );
+    let am_opts = tflite::ArgMaxOptions::create(
+      &mut fbb,
+      &tflite::ArgMaxOptionsArgs {
+        output_type: tflite::TensorType::INT64,
+      },
+    );
+    let op_am = tflite::Operator::create(
+      &mut fbb,
+      &tflite::OperatorArgs {
+        opcode_index: 5,
+        builtin_options_type: tflite::BuiltinOptions::ArgMaxOptions,
+        builtin_options: Some(am_opts.as_union_value()),
+        ..Default::default()
+      },
+    );
+    let oh_opts = tflite::OneHotOptions::create(&mut fbb, &tflite::OneHotOptionsArgs { axis: -1 });
+    let op_oh = tflite::Operator::create(
+      &mut fbb,
+      &tflite::OperatorArgs {
+        opcode_index: 6,
+        builtin_options_type: tflite::BuiltinOptions::OneHotOptions,
+        builtin_options: Some(oh_opts.as_union_value()),
+        ..Default::default()
+      },
+    );
+    let call_opts = tflite::CallOptions::create(&mut fbb, &tflite::CallOptionsArgs { subgraph: 1 });
+    let op_call = tflite::Operator::create(
+      &mut fbb,
+      &tflite::OperatorArgs {
+        opcode_index: 7,
+        builtin_options_type: tflite::BuiltinOptions::CallOptions,
+        builtin_options: Some(call_opts.as_union_value()),
+        ..Default::default()
+      },
+    );
+    let cmp_opts = tflite::StablehloCompareOptions::create(
+      &mut fbb,
+      &tflite::StablehloCompareOptionsArgs {
+        comparison_direction:
+          tflite::StablehloComparisonDirection::STABLEHLO_COMPARISON_DIRECTION_GT,
+        compare_type: tflite::StablehloComparisonType::STABLEHLO_COMPARISON_TYPE_FLOAT,
+      },
+    );
+    let op_cmp = tflite::Operator::create(
+      &mut fbb,
+      &tflite::OperatorArgs {
+        opcode_index: 8,
+        builtin_options_2_type: tflite::BuiltinOptions2::StablehloCompareOptions,
+        builtin_options_2: Some(cmp_opts.as_union_value()),
+        ..Default::default()
+      },
+    );
+
+    let sg0_ops = fbb.create_vector(&[
+      op_gelu, op_cast, op_red, op_mul, op_add, op_am, op_oh, op_call, op_cmp,
+    ]);
+    let sg0 = tflite::SubGraph::create(
+      &mut fbb,
+      &tflite::SubGraphArgs {
+        tensors: Some(tensors),
+        operators: Some(sg0_ops),
+        ..Default::default()
+      },
+    );
+    let sg1 = tflite::SubGraph::create(&mut fbb, &tflite::SubGraphArgs::default());
+    let subgraphs = fbb.create_vector(&[sg0, sg1]);
+
+    let root = tflite::Model::create(
+      &mut fbb,
+      &tflite::ModelArgs {
+        version: 3,
+        operator_codes: Some(opcodes),
+        subgraphs: Some(subgraphs),
+        buffers: Some(buffers),
+        metadata: Some(metadata),
+        ..Default::default()
+      },
+    );
+    fbb.finish(root, Some("TFL3"));
+
+    let dag = parse_tflite_bytes(
+      fbb.finished_data(),
+      ModelContext::default(),
+      &ParseOptions {
+        include_quant_arrays: true,
+        ..ParseOptions::default()
+      },
+    )
+    .expect("metadata/options model");
+
+    // 1. Model.metadata
+    assert_eq!(dag.metadata.len(), 3);
+    assert_eq!(dag.metadata[0].name, "min_runtime_version");
+    assert_eq!(
+      dag.metadata[0].value,
+      Some(ModelMetadataValue::Text {
+        value: "1.14.0".to_owned()
+      })
+    );
+    assert_eq!(dag.metadata[1].name, "converter_info");
+    assert!(matches!(
+      &dag.metadata[1].value,
+      Some(ModelMetadataValue::Flexbuffers { value }) if value["compiler"] == json!("litert-converter")
+    ));
+    assert!(matches!(
+      &dag.metadata[2].value,
+      Some(ModelMetadataValue::Binary { len: 6, .. })
+    ));
+
+    // 2. Quantization min/max + Sparsity + VariantSubType
+    let sg = &dag.subgraphs[0];
+    let q0 = sg.tensors[0].quantization.as_ref().expect("quant0");
+    assert_eq!(q0.min_count, 1);
+    assert_eq!(q0.max_count, 1);
+    assert_eq!(q0.scalar_min, Some(-6.0));
+    assert_eq!(q0.scalar_max, Some(6.0));
+    assert_eq!(q0.mins.as_deref(), Some(&[-6.0f32][..]));
+    assert_eq!(q0.maxes.as_deref(), Some(&[6.0f32][..]));
+
+    let sp = sg.tensors[0].sparsity.as_ref().expect("sparsity0");
+    assert_eq!(sp.traversal_order, vec![0, 1]);
+    assert_eq!(sp.block_map, vec![1, 4]);
+    assert_eq!(sp.dim_metadata.len(), 2);
+    assert_eq!(sp.dim_metadata[0].format, "DENSE");
+    assert_eq!(sp.dim_metadata[1].format, "SPARSE_CSR");
+    assert_eq!(sp.dim_metadata[1].array_segments_type, "Int32Vector");
+    assert_eq!(sp.dim_metadata[1].array_indices_type, "Uint16Vector");
+
+    assert_eq!(sg.tensors[1].variant_tensors.len(), 1);
+    assert_eq!(sg.tensors[1].variant_tensors[0].shape, vec![1, 64]);
+    assert_eq!(sg.tensors[1].variant_tensors[0].dtype, "FLOAT32");
+
+    // 3. Small inline control constants (and large buffer exclusion)
+    assert_eq!(
+      sg.tensors[2].inline_value,
+      Some(SmallConstantValue::Int32(vec![1, 16, 1, 128]))
+    );
+    assert_eq!(
+      sg.tensors[3].inline_value,
+      Some(SmallConstantValue::Float32(vec![scale_val]))
+    );
+    assert_eq!(
+      sg.tensors[4].inline_value,
+      Some(SmallConstantValue::Float16(vec![1.0, -0.5]))
+    );
+    assert_eq!(sg.tensors[5].inline_value, None);
+
+    // 4. Newly decoded BuiltinOptions / BuiltinOptions2 + CallOptions edge
+    assert_eq!(
+      sg.operators[0].builtin_options,
+      Some(json!({ "approximate": true }))
+    );
+    assert_eq!(
+      sg.operators[1].builtin_options,
+      Some(json!({ "in_data_type": "FLOAT16", "out_data_type": "FLOAT32" }))
+    );
+    assert_eq!(
+      sg.operators[2].builtin_options,
+      Some(json!({ "keep_dims": true }))
+    );
+    assert_eq!(
+      sg.operators[3].builtin_options,
+      Some(json!({ "fused_activation_function": "RELU" }))
+    );
+    assert_eq!(
+      sg.operators[4].builtin_options,
+      Some(json!({ "fused_activation_function": "NONE", "pot_scale_int16": true }))
+    );
+    assert_eq!(
+      sg.operators[5].builtin_options,
+      Some(json!({ "output_type": "INT64" }))
+    );
+    assert_eq!(sg.operators[6].builtin_options, Some(json!({ "axis": -1 })));
+    assert_eq!(
+      sg.operators[7].builtin_options,
+      Some(json!({ "subgraph": 1 }))
+    );
+    assert_eq!(dag.subgraph_call_edges.len(), 1);
+    assert_eq!(dag.subgraph_call_edges[0].call_kind, SubgraphCallKind::Call);
+    assert_eq!(dag.subgraph_call_edges[0].target_subgraph, 1);
+    assert_eq!(
+      sg.operators[8].builtin_options,
+      Some(json!({
+        "comparison_direction": "STABLEHLO_COMPARISON_DIRECTION_GT",
+        "compare_type": "STABLEHLO_COMPARISON_TYPE_FLOAT"
+      }))
+    );
   }
 }

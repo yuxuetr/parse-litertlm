@@ -52,6 +52,25 @@ pub struct WeightSectionRef {
   pub size_bytes: u64,
 }
 
+/// Decoded payload of a TFLite `Model.metadata` entry (e.g., `min_runtime_version`, MLIR/NPU metadata).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "encoding", rename_all = "snake_case")]
+pub enum ModelMetadataValue {
+  Text { value: String },
+  Flexbuffers { value: serde_json::Value },
+  Binary { len: usize, preview_hex: String },
+}
+
+/// Entry from TFLite `Model.metadata` table.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ModelMetadataEntry {
+  pub name: String,
+  pub buffer_index: u32,
+  pub size_bytes: u64,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub value: Option<ModelMetadataValue>,
+}
+
 /// Layer-2 DAG representation of a single `TFLiteModel` section (or standalone `.tflite`).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ModelDag {
@@ -64,6 +83,8 @@ pub struct ModelDag {
   pub tflite_version: u32,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub description: Option<String>,
+  #[serde(skip_serializing_if = "Vec::is_empty")]
+  pub metadata: Vec<ModelMetadataEntry>,
   pub signatures: Vec<SignatureInfo>,
   pub external_buffer_groups: Vec<ExternalBufferGroupInfo>,
   pub operator_histogram: BTreeMap<String, usize>,
@@ -165,6 +186,7 @@ pub struct SubgraphCallEdge {
 #[serde(rename_all = "snake_case")]
 pub enum SubgraphCallKind {
   CompositeDecomposition,
+  Call,
   CallOnceInit,
   IfThen,
   IfElse,
@@ -251,22 +273,78 @@ impl TensorStorage {
   }
 }
 
-/// Quantization metadata attached to a tensor (affine, blockwise, multi-axis, or custom).
+/// Quantization metadata attached to a tensor (affine, min/max, blockwise, multi-axis, or custom).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct QuantizationInfo {
   pub quantized_dimension: i32,
   pub scale_count: usize,
   pub zero_point_count: usize,
+  #[serde(skip_serializing_if = "is_zero_usize")]
+  pub min_count: usize,
+  #[serde(skip_serializing_if = "is_zero_usize")]
+  pub max_count: usize,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub scalar_scale: Option<f32>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub scalar_zero_point: Option<i64>,
   #[serde(skip_serializing_if = "Option::is_none")]
+  pub scalar_min: Option<f32>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub scalar_max: Option<f32>,
+  #[serde(skip_serializing_if = "Option::is_none")]
   pub scales: Option<Vec<f32>>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub zero_points: Option<Vec<i64>>,
   #[serde(skip_serializing_if = "Option::is_none")]
+  pub mins: Option<Vec<f32>>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub maxes: Option<Vec<f32>>,
+  #[serde(skip_serializing_if = "Option::is_none")]
   pub details: Option<QuantizationDetailsInfo>,
+}
+
+fn is_zero_usize(v: &usize) -> bool {
+  *v == 0
+}
+
+/// Per-dimension format metadata inside TFLite `SparsityParameters`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DimensionMetadataInfo {
+  pub format: String,
+  pub dense_size: i32,
+  pub array_segments_type: String,
+  pub array_indices_type: String,
+}
+
+/// Sparse tensor storage parameters from TFLite `Tensor.sparsity`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SparsityInfo {
+  pub traversal_order: Vec<i32>,
+  #[serde(skip_serializing_if = "Vec::is_empty")]
+  pub block_map: Vec<i32>,
+  pub dim_metadata: Vec<DimensionMetadataInfo>,
+}
+
+/// Nested element type descriptor from TFLite `Tensor.variant_tensors`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct VariantSubTypeInfo {
+  pub shape: Vec<i32>,
+  pub dtype: String,
+  pub has_rank: bool,
+}
+
+/// Decoded value of a tiny inline control/shape/scalar constant (`<= 16` elements, `<= 64` bytes).
+/// Large model weights are never decoded into this field.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "dtype", content = "values", rename_all = "snake_case")]
+pub enum SmallConstantValue {
+  Int32(Vec<i32>),
+  Int64(Vec<i64>),
+  Float32(Vec<f32>),
+  Float16(Vec<f32>),
+  Bool(Vec<bool>),
+  Int8(Vec<i8>),
+  UInt8(Vec<u8>),
 }
 
 /// Extended quantization details union (`BlockwiseQuantization`, `MultiAxisQuantization`, custom).
@@ -311,6 +389,12 @@ pub struct TensorNode {
   pub storage: TensorStorage,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub quantization: Option<QuantizationInfo>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub sparsity: Option<SparsityInfo>,
+  #[serde(skip_serializing_if = "Vec::is_empty")]
+  pub variant_tensors: Vec<VariantSubTypeInfo>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub inline_value: Option<SmallConstantValue>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub producer_op: Option<usize>,
   pub consumer_ops: Vec<usize>,

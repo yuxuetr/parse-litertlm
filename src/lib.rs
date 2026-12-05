@@ -30,11 +30,12 @@ pub use crate::container::{
   SectionInfo, SectionSha256Check, Sha256CheckStatus,
 };
 pub use crate::dag::{
-  CompositeInfo, ContainerDag, DataflowEdge, DecodedCustomOptions, EdgeEndpoint,
-  ExternalBufferGroupInfo, ModelDag, OperatorNode, ParseOptions, QuantizationDetailsInfo,
-  QuantizationInfo, SignatureInfo, SignaturePort, StateFeedbackEdge, StateSignatureBinding,
+  CompositeInfo, ContainerDag, DataflowEdge, DecodedCustomOptions, DimensionMetadataInfo,
+  EdgeEndpoint, ExternalBufferGroupInfo, ModelDag, ModelMetadataEntry, ModelMetadataValue,
+  OperatorNode, ParseOptions, QuantizationDetailsInfo, QuantizationInfo, SignatureInfo,
+  SignaturePort, SmallConstantValue, SparsityInfo, StateFeedbackEdge, StateSignatureBinding,
   SubgraphCallEdge, SubgraphCallKind, SubgraphDag, SubgraphRef, TensorNode, TensorRole,
-  TensorStorage, WeightSectionRef, WeightSummary,
+  TensorStorage, VariantSubTypeInfo, WeightSectionRef, WeightSummary,
 };
 pub use crate::error::ParseError;
 pub use crate::export::{
