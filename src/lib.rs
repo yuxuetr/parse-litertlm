@@ -155,6 +155,20 @@ pub fn parse_litertlm_archive(
     .and_then(|em| em.llm_executor.as_ref())
     .map_or_else(Vec::new, |exec| exec.state_buffers.clone());
 
+  let matched_weight_size = |model_type: Option<&str>, backend: Option<&str>| -> Option<u64> {
+    let exact = weight_sections.iter().find(|w| {
+      w.model_type.as_deref() == model_type && w.backend_constraint.as_deref() == backend
+    });
+    if let Some(w) = exact {
+      return Some(w.size_bytes);
+    }
+    let mut by_type = weight_sections
+      .iter()
+      .filter(|w| w.model_type.as_deref() == model_type);
+    let first = by_type.next()?;
+    by_type.next().is_none().then_some(first.size_bytes)
+  };
+
   let mut models = Vec::new();
   if let Some(target_idx) = options.section_filter {
     let sec = header
@@ -187,6 +201,10 @@ pub fn parse_litertlm_archive(
       model_type: sec.model_type.clone(),
       backend_constraint: sec.backend_constraint.clone(),
       state_buffers,
+      external_weight_section_size: matched_weight_size(
+        sec.model_type.as_deref(),
+        sec.backend_constraint.as_deref(),
+      ),
     };
     models.push(tflite::parse_tflite_bytes(slice, ctx, options)?);
   } else {
@@ -200,6 +218,10 @@ pub fn parse_litertlm_archive(
         model_type: sec.model_type.clone(),
         backend_constraint: sec.backend_constraint.clone(),
         state_buffers: state_buffers.clone(),
+        external_weight_section_size: matched_weight_size(
+          sec.model_type.as_deref(),
+          sec.backend_constraint.as_deref(),
+        ),
       };
       models.push(tflite::parse_tflite_bytes(slice, ctx, options)?);
     }

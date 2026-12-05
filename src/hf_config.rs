@@ -262,7 +262,12 @@ pub fn reconcile_config(report: &ArchitectureReport, cfg: &HfModelConfig) -> Con
   }
 
   if let Some(lm) = &report.language_model {
-    reconcile_text_backbone(lm, &cfg.text, &mut items);
+    let deploy_max_tokens = report
+      .llm_metadata
+      .as_ref()
+      .and_then(|m| m.max_num_tokens)
+      .and_then(|v| usize::try_from(v).ok());
+    reconcile_text_backbone(lm, &cfg.text, deploy_max_tokens, &mut items);
   }
 
   if let Some(tok) = &report.tokenizer {
@@ -428,6 +433,7 @@ pub fn reconcile_config(report: &ArchitectureReport, cfg: &HfModelConfig) -> Con
 fn reconcile_text_backbone(
   lm: &LanguageModelArch,
   cfg: &HfTextConfig,
+  deploy_max_num_tokens: Option<usize>,
   items: &mut Vec<ReconciliationItem>,
 ) {
   compare_opt_usize(
@@ -573,29 +579,69 @@ fn reconcile_text_backbone(
     );
   }
 
-  // Context length / max_position_embeddings (explicitly distinguish dynamic extension).
+  // Distinctly label all three context-length quantities:
+  // 1) HF config max_position_embeddings, 2) physical KV cache allocated slots,
+  // 3) deployment runtime limit (LlmMetadataProto.max_num_tokens).
+  const KV_SLOT_PADDING_MAX: usize = 64;
   if let (Some(bin_ctx), Some(cfg_ctx)) = (
     lm.dimensions.max_context_length,
     cfg.max_position_embeddings,
   ) {
-    let status = if bin_ctx == cfg_ctx {
-      ReconciliationStatus::Match
+    let (status, bin_val, note) = if bin_ctx == cfg_ctx {
+      (
+        ReconciliationStatus::Match,
+        bin_ctx.to_string(),
+        Some("allocated KV cache capacity equals config max_position_embeddings".to_owned()),
+      )
+    } else if bin_ctx > cfg_ctx && bin_ctx - cfg_ctx <= KV_SLOT_PADDING_MAX {
+      let pad = bin_ctx - cfg_ctx;
+      (
+        ReconciliationStatus::Match,
+        format!("{bin_ctx} (+{pad} alignment/padding slots)"),
+        Some(format!(
+          "allocated KV cache capacity ({bin_ctx}) exceeds config max_position_embeddings ({cfg_ctx}) by +{pad} padding slots"
+        )),
+      )
+    } else if bin_ctx > cfg_ctx {
+      (
+        ReconciliationStatus::Divergence,
+        bin_ctx.to_string(),
+        Some("allocated KV cache capacity exceeds config max_position_embeddings".to_owned()),
+      )
     } else {
-      ReconciliationStatus::Divergence
-    };
-    let note = if bin_ctx > cfg_ctx {
-      Some("binary KV cache capacity exceeds config max_position_embeddings (dynamic context extension)".to_owned())
-    } else if bin_ctx < cfg_ctx {
-      Some("binary KV cache capacity is capped below config max_position_embeddings for on-device deployment".to_owned())
-    } else {
-      None
+      (
+        ReconciliationStatus::Divergence,
+        bin_ctx.to_string(),
+        Some(
+          "allocated KV cache capacity is smaller than config max_position_embeddings".to_owned(),
+        ),
+      )
     };
     items.push(ReconciliationItem {
       field: "text.max_position_embeddings".to_owned(),
       status,
-      binary_value: Some(bin_ctx.to_string()),
+      binary_value: Some(bin_val),
       config_value: Some(cfg_ctx.to_string()),
       note,
+    });
+  } else if let Some(bin_ctx) = lm.dimensions.max_context_length {
+    items.push(ReconciliationItem {
+      field: "binary.kv_cache_allocated_capacity".to_owned(),
+      status: ReconciliationStatus::BinaryOnly,
+      binary_value: Some(bin_ctx.to_string()),
+      config_value: None,
+      note: Some("physical KV cache buffer capacity in binary executor state".to_owned()),
+    });
+  }
+  if let Some(deploy_ctx) = deploy_max_num_tokens {
+    items.push(ReconciliationItem {
+      field: "binary.deploy_max_num_tokens".to_owned(),
+      status: ReconciliationStatus::BinaryOnly,
+      binary_value: Some(deploy_ctx.to_string()),
+      config_value: None,
+      note: Some(
+        "deployment runtime token budget from LlmMetadataProto.max_num_tokens (distinct from config max_position_embeddings and allocated KV cache capacity)".to_owned(),
+      ),
     });
   }
 
@@ -608,14 +654,10 @@ fn reconcile_text_backbone(
   compare_opt_f64(items, "text.rms_norm_eps", bin_eps, cfg.rms_norm_eps, 1e-4);
 
   // RoPE theta and partial rotary factor.
+  // LiteRT exports partial-RoPE max_timescale either directly (= theta) or scaled into the full
+  // head_dim exponent space (= theta^(1 / partial_rotary_factor), e.g. 1e7^4 = 1e28 for p=0.25).
   let bin_rope = lm.layers.iter().find_map(|l| l.mixer.rope.as_ref());
-  compare_opt_f64(
-    items,
-    "text.rope_theta",
-    bin_rope.and_then(|r| r.max_timescale),
-    cfg.rope_theta,
-    1e-4,
-  );
+  reconcile_rope_theta(items, bin_rope, cfg.rope_theta, cfg.partial_rotary_factor);
   compare_opt_f64(
     items,
     "text.partial_rotary_factor",
@@ -912,6 +954,59 @@ fn compare_opt_i64(
       note: None,
     }),
     _ => {}
+  }
+}
+
+fn reconcile_rope_theta(
+  items: &mut Vec<ReconciliationItem>,
+  bin_rope: Option<&crate::arch::RopeInfo>,
+  cfg_theta: Option<f64>,
+  cfg_partial_factor: Option<f64>,
+) {
+  const REL_TOL: f64 = 1e-4;
+  let bin_max_ts = bin_rope.and_then(|r| r.max_timescale);
+  let partial = bin_rope
+    .and_then(|r| r.proportion)
+    .or(cfg_partial_factor)
+    .filter(|&p| p > 0.0 && p < 1.0);
+  match (bin_max_ts, cfg_theta, partial) {
+    (Some(ts), Some(c), Some(p)) if ts > 0.0 => {
+      let direct_denom = ts.abs().max(c.abs()).max(1e-12);
+      if (ts - c).abs() / direct_denom <= REL_TOL {
+        items.push(ReconciliationItem {
+          field: "text.rope_theta".to_owned(),
+          status: ReconciliationStatus::Match,
+          binary_value: Some(format!("{ts:.6e}")),
+          config_value: Some(format!("{c:.6e}")),
+          note: None,
+        });
+        return;
+      }
+      let eff = ts.powf(p);
+      let eff_denom = eff.abs().max(c.abs()).max(1e-12);
+      if (eff - c).abs() / eff_denom <= REL_TOL {
+        items.push(ReconciliationItem {
+          field: "text.rope_theta".to_owned(),
+          status: ReconciliationStatus::Match,
+          binary_value: Some(format!("{eff:.6e} (raw max_timescale={ts:.6e})")),
+          config_value: Some(format!("{c:.6e}")),
+          note: Some(format!(
+            "scaled via partial_rotary_factor={p} (effective theta = max_timescale^p)"
+          )),
+        });
+      } else {
+        items.push(ReconciliationItem {
+          field: "text.rope_theta".to_owned(),
+          status: ReconciliationStatus::Divergence,
+          binary_value: Some(format!("{ts:.6e} (max_timescale^p={eff:.6e})")),
+          config_value: Some(format!("{c:.6e}")),
+          note: Some(format!(
+            "differs both directly and after partial_rotary_factor={p} scaling"
+          )),
+        });
+      }
+    }
+    _ => compare_opt_f64(items, "text.rope_theta", bin_max_ts, cfg_theta, REL_TOL),
   }
 }
 
@@ -1410,5 +1505,124 @@ mod tests {
     );
     assert_eq!(rec.matches, 6);
     assert_eq!(rec.divergences, 2);
+  }
+
+  #[test]
+  fn reconciles_partial_rope_timescale_and_three_context_quantities() {
+    // Verify all 32 Qwen4 frequency bins (head_dim=256, p=0.25 -> rotary_dim=64) match HF theta=1e7.
+    let bin_max_ts = 9.999_999e27_f64;
+    let hf_theta = 1.0e7_f64;
+    let partial = 0.25_f64;
+    let head_dim = 256.0_f64;
+    let rotary_dim = head_dim * partial;
+    let mut max_rel_err = 0.0_f64;
+    for i in 0..32 {
+      let two_i = f64::from(i * 2);
+      let bin_freq = bin_max_ts.powf(-two_i / head_dim);
+      let hf_freq = hf_theta.powf(-two_i / rotary_dim);
+      let rel = (bin_freq - hf_freq).abs() / hf_freq;
+      if rel > max_rel_err {
+        max_rel_err = rel;
+      }
+    }
+    assert!(
+      max_rel_err < 1e-6,
+      "expected 32 Qwen4 partial RoPE frequencies within 1e-6, got {max_rel_err}"
+    );
+
+    let rope = RopeInfo {
+      fused: true,
+      max_timescale: Some(bin_max_ts),
+      min_timescale: Some(1.0),
+      proportion: Some(partial),
+    };
+    let mut ok_items = Vec::new();
+    reconcile_rope_theta(&mut ok_items, Some(&rope), Some(hf_theta), Some(partial));
+    assert_eq!(ok_items.len(), 1);
+    assert_eq!(ok_items[0].status, ReconciliationStatus::Match);
+    assert!(
+      ok_items[0]
+        .note
+        .as_deref()
+        .is_some_and(|n| n.contains("partial_rotary_factor=0.25"))
+    );
+
+    // Reverse guard: mismatched theta must still report Divergence.
+    let mut bad_items = Vec::new();
+    reconcile_rope_theta(&mut bad_items, Some(&rope), Some(1.0e6), Some(partial));
+    assert_eq!(bad_items[0].status, ReconciliationStatus::Divergence);
+
+    // Three distinct context quantities: config=1,048,576, KV cache=1,048,588 (+12 padding slots),
+    // deployment runtime metadata max_num_tokens=262,144.
+    let cfg = parse_hf_config_str(
+      r#"{
+        "model_type": "qwen4_moe",
+        "text_config": {
+          "hidden_size": 2048,
+          "num_hidden_layers": 1,
+          "vocab_size": 248320,
+          "max_position_embeddings": 1048576,
+          "rope_theta": 10000000.0,
+          "partial_rotary_factor": 0.25
+        }
+      }"#,
+      PathBuf::from("qwen4_config.json"),
+    )
+    .expect("parse qwen4 config");
+    let lm = LanguageModelArch {
+      section_index: Some(3),
+      canonical_signature: "decode".to_owned(),
+      canonical_subgraph: 0,
+      dimensions: ModelDimensions {
+        vocab_size: Some(248_320),
+        hidden_size: Some(2048),
+        num_layers: 1,
+        max_context_length: Some(1_048_588),
+        attention_heads: vec![16],
+        kv_heads: vec![2],
+        head_dims: vec![128, 256],
+        intermediate_sizes: vec![512],
+        tie_word_embeddings_detected: None,
+      },
+      residual_stream: ResidualStreamInfo {
+        kind: ResidualStreamKind::MultiStreamHyperConnection,
+        num_streams: 4,
+        stream_shape: vec![1, 4, 2048],
+        bottleneck_dim: Some(256),
+        uses_stream_write_scaling: true,
+      },
+      attention_mask: None,
+      stem: None,
+      layer_schedule: Vec::new(),
+      layers: Vec::new(),
+      head: None,
+      special_operators: Vec::new(),
+    };
+    let mut ctx_items = Vec::new();
+    reconcile_text_backbone(&lm, &cfg.text, Some(262_144), &mut ctx_items);
+    let max_pos = ctx_items
+      .iter()
+      .find(|i| i.field == "text.max_position_embeddings")
+      .expect("max_position_embeddings");
+    assert_eq!(max_pos.status, ReconciliationStatus::Match);
+    assert!(
+      max_pos
+        .binary_value
+        .as_deref()
+        .is_some_and(|v| v.contains("+12"))
+    );
+    assert!(
+      !max_pos
+        .note
+        .as_deref()
+        .unwrap_or_default()
+        .contains("dynamic context extension")
+    );
+    let deploy = ctx_items
+      .iter()
+      .find(|i| i.field == "binary.deploy_max_num_tokens")
+      .expect("deploy_max_num_tokens");
+    assert_eq!(deploy.status, ReconciliationStatus::BinaryOnly);
+    assert_eq!(deploy.binary_value.as_deref(), Some("262144"));
   }
 }

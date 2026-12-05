@@ -30,6 +30,8 @@ pub struct ModelContext {
   pub backend_constraint: Option<String>,
   /// Optional authoritative state buffer declarations from `ExecutorMetadataProto`.
   pub state_buffers: Vec<StateBufferSpec>,
+  /// Physical byte size of the paired `TFLiteWeights` section (when present in a `.litertlm` container).
+  pub external_weight_section_size: Option<u64>,
 }
 
 /// Zero-copy parses a `.tflite` byte slice into a complete hierarchical [`ModelDag`].
@@ -99,6 +101,7 @@ pub fn parse_tflite_bytes(
         sg_idx,
         raw_sg,
         bytes,
+        context.external_weight_section_size,
         opcodes,
         buffers,
         &external_buffers,
@@ -315,6 +318,7 @@ fn parse_subgraph<'a>(
   sg_idx: usize,
   raw_sg: tflite::SubGraph<'a>,
   model_bytes: &[u8],
+  external_weight_section_size: Option<u64>,
   opcodes: Option<flatbuffers::Vector<'a, flatbuffers::ForwardsUOffset<tflite::OperatorCode<'a>>>>,
   buffers: Option<flatbuffers::Vector<'a, flatbuffers::ForwardsUOffset<tflite::Buffer<'a>>>>,
   external_buffers: &HashMap<u32, ExternalBufferRecord>,
@@ -392,7 +396,15 @@ fn parse_subgraph<'a>(
   if let Some(raw_tensors) = raw_sg.tensors() {
     tensors.reserve(raw_tensors.len());
     for (t_idx, raw_t) in raw_tensors.iter().enumerate() {
-      let storage = resolve_tensor_storage(t_idx, raw_t, buffers, external_buffers)?;
+      let model_section_size = u64::try_from(model_bytes.len()).unwrap_or(u64::MAX);
+      let storage = resolve_tensor_storage(
+        t_idx,
+        raw_t,
+        buffers,
+        external_buffers,
+        model_section_size,
+        external_weight_section_size,
+      )?;
       weight_tracker.record(&storage);
 
       let is_graph_input = input_set.contains(&t_idx);
@@ -517,17 +529,30 @@ fn resolve_tensor_storage(
   raw_t: tflite::Tensor<'_>,
   buffers: Option<flatbuffers::Vector<'_, flatbuffers::ForwardsUOffset<tflite::Buffer<'_>>>>,
   external_buffers: &HashMap<u32, ExternalBufferRecord>,
+  model_section_size: u64,
+  external_weight_section_size: Option<u64>,
 ) -> Result<TensorStorage, ParseError> {
   // Priority 1: TFLite v3d ExternalBuffer (e.g. TFLiteWeights section in .litertlm).
   let ext_id = raw_t.external_buffer();
   if ext_id != 0
     && let Some(eb) = external_buffers.get(&ext_id)
   {
-    if eb.offset.checked_add(eb.length).is_none() {
+    let Some(end) = eb.offset.checked_add(eb.length) else {
       return Err(ParseError::BufferRangeOverflow {
         tensor_index,
         offset: eb.offset,
         size: eb.length,
+      });
+    };
+    if let Some(limit) = external_weight_section_size
+      && end > limit
+    {
+      return Err(ParseError::BufferRangeOutOfBounds {
+        tensor_index,
+        storage_kind: "external",
+        offset: eb.offset,
+        end,
+        section_size: limit,
       });
     }
     return Ok(TensorStorage::ExternalBuffer {
@@ -560,11 +585,20 @@ fn resolve_tensor_storage(
   let size = buf.size();
   // Per schema.fbs: offset is only valid if > 1.
   if offset > 1 && size > 0 {
-    if offset.checked_add(size).is_none() {
+    let Some(end) = offset.checked_add(size) else {
       return Err(ParseError::BufferRangeOverflow {
         tensor_index,
         offset,
         size,
+      });
+    };
+    if end > model_section_size {
+      return Err(ParseError::BufferRangeOutOfBounds {
+        tensor_index,
+        storage_kind: "appended",
+        offset,
+        end,
+        section_size: model_section_size,
       });
     }
     return Ok(TensorStorage::AppendedOffset {
@@ -688,22 +722,26 @@ fn build_state_feedback_edges(
         let input_tensor = find_port_tensor(&sig.inputs, &sb.prefill_input_name);
         let output_tensor = find_port_tensor(&sig.outputs, &sb.prefill_output_name);
         if input_tensor.is_some() || output_tensor.is_some() {
+          let complete = input_tensor.is_some() && output_tensor.is_some();
           prefill_bindings.push(StateSignatureBinding {
             signature_key: sig.signature_key.clone(),
             subgraph_index: sig.subgraph_index,
             input_tensor,
             output_tensor,
+            complete,
           });
         }
       } else if key_lower.starts_with("decode") {
         let input_tensor = find_port_tensor(&sig.inputs, &sb.decode_input_name);
         let output_tensor = find_port_tensor(&sig.outputs, &sb.decode_output_name);
         if input_tensor.is_some() || output_tensor.is_some() {
+          let complete = input_tensor.is_some() && output_tensor.is_some();
           decode_bindings.push(StateSignatureBinding {
             signature_key: sig.signature_key.clone(),
             subgraph_index: sig.subgraph_index,
             input_tensor,
             output_tensor,
+            complete,
           });
         }
       }
@@ -717,12 +755,17 @@ fn build_state_feedback_edges(
       } else {
         sb.decode_output_name.clone()
       };
+      let complete = prefill_bindings
+        .iter()
+        .chain(decode_bindings.iter())
+        .all(|b| b.complete);
       edges.push(StateFeedbackEdge {
         name: canonical_name,
         state_type: sb.state_type,
         sequence_axis: sb.sequence_axis,
         minimum_sequence_length: sb.minimum_sequence_length,
         maximum_sequence_length: sb.maximum_sequence_length,
+        complete,
         prefill_bindings,
         decode_bindings,
       });
@@ -2640,7 +2683,12 @@ mod tests {
       },
     );
     fbb.finish(root, Some("TFL3"));
-    fbb.finished_data().to_vec()
+    let mut out = fbb.finished_data().to_vec();
+    // Pad trailing appended buffer payload so v3c buf2 [4096..5120) stays within section bounds.
+    if out.len() < 4096 + 1024 {
+      out.resize(4096 + 1024, 0);
+    }
+    out
   }
 
   #[test]
@@ -2663,6 +2711,7 @@ mod tests {
           minimum_sequence_length: None,
           maximum_sequence_length: Some(2048),
         }],
+        external_weight_section_size: Some(65536 + 8_388_608),
       },
       &ParseOptions::default(),
     )
@@ -2670,6 +2719,9 @@ mod tests {
 
     assert_eq!(dag.state_feedback_edges.len(), 1);
     assert_eq!(dag.state_feedback_edges[0].name, "kv_cache_k_0");
+    // Only the input endpoint is declared on this synthetic decode signature; must flag incomplete.
+    assert!(!dag.state_feedback_edges[0].complete);
+    assert!(!dag.state_feedback_edges[0].decode_bindings[0].complete);
     assert_eq!(
       dag.state_feedback_edges[0].state_type,
       StateBufferType::GlobalKeyCache
@@ -2850,6 +2902,40 @@ mod tests {
       res,
       Err(ParseError::BufferRangeOverflow {
         tensor_index: 0,
+        ..
+      })
+    ));
+  }
+
+  #[test]
+  fn rejects_appended_and_external_buffers_exceeding_section_bounds() {
+    let bytes = build_synthetic_tflite_model();
+    // External span is [65536..65536+8_388_608); smaller paired TFLiteWeights section must fail.
+    let ext_err = parse_tflite_bytes(
+      &bytes,
+      ModelContext {
+        external_weight_section_size: Some(1_048_576),
+        ..ModelContext::default()
+      },
+      &ParseOptions::default(),
+    );
+    assert!(matches!(
+      ext_err,
+      Err(ParseError::BufferRangeOutOfBounds {
+        storage_kind: "external",
+        section_size: 1_048_576,
+        ..
+      })
+    ));
+
+    // Truncating the appended payload below 4096+1024 must fail appended bounds check.
+    let truncated = &bytes[..4500];
+    let app_err = parse_tflite_bytes(truncated, ModelContext::default(), &ParseOptions::default());
+    assert!(matches!(
+      app_err,
+      Err(ParseError::BufferRangeOutOfBounds {
+        storage_kind: "appended",
+        section_size: 4500,
         ..
       })
     ));

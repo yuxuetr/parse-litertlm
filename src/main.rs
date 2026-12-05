@@ -167,11 +167,7 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
         "{}",
         export::format_summary_with_options(&dag, &summary_opts)
       );
-      if let Some(checks) = &dag.sha256_checks
-        && checks
-          .iter()
-          .any(|c| matches!(c.result, Sha256CheckStatus::Mismatch { .. }))
-      {
+      if has_sha256_mismatch(dag.sha256_checks.as_deref()) {
         return Ok(ExitCode::from(2));
       }
       Ok(ExitCode::SUCCESS)
@@ -190,14 +186,18 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
         verify_sha256,
         section_filter: section,
       };
-      let json = if detect_standalone_tflite(&file)? {
+      let (json, has_mismatch) = if detect_standalone_tflite(&file)? {
         let model = parse_tflite_file(&file, &opts).map_err(|e| e.to_string())?;
-        serialize_json(&model, compact)?
+        (serialize_json(&model, compact)?, false)
       } else {
         let dag = parse_litertlm_file(&file, &opts).map_err(|e| e.to_string())?;
-        serialize_json(&dag, compact)?
+        let mismatch = has_sha256_mismatch(dag.sha256_checks.as_deref());
+        (serialize_json(&dag, compact)?, mismatch)
       };
       write_output(output.as_deref(), &json)?;
+      if has_mismatch {
+        return Ok(ExitCode::from(2));
+      }
       Ok(ExitCode::SUCCESS)
     }
 
@@ -405,6 +405,14 @@ fn resolve_layer_range(
   Ok((lm.canonical_subgraph, layer.op_range))
 }
 
+fn has_sha256_mismatch(checks: Option<&[parse_litertlm::SectionSha256Check]>) -> bool {
+  checks.is_some_and(|list| {
+    list
+      .iter()
+      .any(|c| matches!(c.result, Sha256CheckStatus::Mismatch { .. }))
+  })
+}
+
 fn parse_op_range(raw: &str) -> Result<(usize, usize), String> {
   let (start_str, end_str) = raw
     .split_once("..")
@@ -522,5 +530,22 @@ mod tests {
       dot_layer.command,
       Command::Dot { layer: Some(3), .. }
     ));
+
+    let ok_check = parse_litertlm::SectionSha256Check {
+      section_index: 0,
+      data_type: parse_litertlm::SectionDataType::TFLiteModel,
+      result: Sha256CheckStatus::Verified,
+    };
+    let bad_check = parse_litertlm::SectionSha256Check {
+      section_index: 1,
+      data_type: parse_litertlm::SectionDataType::TFLiteWeights,
+      result: Sha256CheckStatus::Mismatch {
+        expected: "abc".to_owned(),
+        actual: "def".to_owned(),
+      },
+    };
+    assert!(!has_sha256_mismatch(None));
+    assert!(!has_sha256_mismatch(Some(std::slice::from_ref(&ok_check))));
+    assert!(has_sha256_mismatch(Some(&[ok_check, bad_check])));
   }
 }
