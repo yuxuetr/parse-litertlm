@@ -1,12 +1,24 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt::Write as _;
 
+use crate::arch::{
+  ArchitectureReport, FfnBlock, FfnKind, InterLayerKind, MixerBlock, MixerKind, NormPlacement,
+  ResidualStreamKind, TransformerLayerArch,
+};
 use crate::container::Sha256CheckStatus;
 use crate::dag::{
   ContainerDag, EdgeEndpoint, ModelDag, OperatorNode, SubgraphCallKind, SubgraphDag, TensorNode,
   TensorRole, TensorStorage,
 };
 use crate::error::ParseError;
+use crate::hf_config::ReconciliationStatus;
+
+/// Options controlling terminal architecture report verbosity.
+#[derive(Debug, Clone, Default)]
+pub struct ArchSummaryOptions {
+  /// When `true`, print every individual Transformer layer row instead of representative pattern rows.
+  pub show_all_layers: bool,
+}
 
 /// Options controlling terminal summary verbosity.
 #[derive(Debug, Clone, Default)]
@@ -932,6 +944,733 @@ pub fn format_bytes(bytes: u64) -> String {
   } else {
     format!("{bytes} B")
   }
+}
+
+/// Formats a parameter count into human-readable decimal units (K / M / B).
+pub fn format_params(params: u64) -> String {
+  const K: f64 = 1_000.0;
+  const M: f64 = 1_000_000.0;
+  const B: f64 = 1_000_000_000.0;
+  let p = params as f64;
+  if p >= B {
+    format!("{:.2}B", p / B)
+  } else if p >= M {
+    format!("{:.2}M", p / M)
+  } else if p >= K {
+    format!("{:.1}K", p / K)
+  } else {
+    format!("{params}")
+  }
+}
+
+/// Formats a human-readable Layer-4 architecture report for terminal inspection.
+pub fn format_architecture_report(
+  report: &ArchitectureReport,
+  options: &ArchSummaryOptions,
+) -> String {
+  let mut out = String::new();
+  if report.file_size > 0 {
+    let _ = writeln!(
+      &mut out,
+      "LiteRT-LM Architecture Report | Container v{} | File: {}",
+      report.format_version,
+      format_bytes(report.file_size),
+    );
+  } else {
+    let _ = writeln!(&mut out, "TFLite Standalone Architecture Report");
+  }
+
+  if let Some(meta) = &report.llm_metadata {
+    let mut parts = Vec::new();
+    if let Some(mt) = &meta.model_type {
+      parts.push(format!("model_type={mt}"));
+    }
+    if let Some(ctx) = meta.max_num_tokens {
+      parts.push(format!("default_ctx={ctx}"));
+    }
+    if meta.supports_thinking == Some(true) {
+      parts.push("thinking=yes".to_owned());
+    }
+    if meta.supports_function_calling == Some(true) {
+      parts.push("tools=yes".to_owned());
+    }
+    if let Some(ver) = &meta.min_runtime_version {
+      parts.push(format!("min_runtime={ver}"));
+    }
+    if !parts.is_empty() {
+      let _ = writeln!(&mut out, "Metadata: {}", parts.join(" | "));
+    }
+    if let Some(mm) = &meta.multimodal {
+      if let Some(v) = &mm.vision {
+        let _ = writeln!(
+          &mut out,
+          "Vision Preprocessor: size={:?}x{:?}, patch={:?}x{:?}, max_patches={:?}, pool={:?}, merge_patches={:?}",
+          v.image_tensor_width,
+          v.image_tensor_height,
+          v.patch_width,
+          v.patch_height,
+          v.max_num_patches,
+          v.pooling_kernel_size,
+          v.merge_patches,
+        );
+      }
+      if let Some(a) = &mm.audio {
+        let _ = writeln!(
+          &mut out,
+          "Audio Preprocessor: sample_rate={:?}Hz, mel_bins={:?}, skip_mel={:?}",
+          a.sample_rate_hz, a.num_mel_bins, a.skip_mel_spectrogram_extraction,
+        );
+      }
+    }
+  }
+
+  // System Pipeline
+  let _ = writeln!(
+    &mut out,
+    "\nSystem Pipeline ({} components):",
+    report.pipeline.components.len()
+  );
+  let _ = writeln!(
+    &mut out,
+    "  {:<5} {:<26} {:<18} {:<8} {:>11} {:>10}  Signatures",
+    "Sec", "Model Type", "Role", "Backend", "Weights", "Est.Param"
+  );
+  for comp in &report.pipeline.components {
+    let sec = comp
+      .section_index
+      .map_or_else(|| "-".to_owned(), |i| format!("#{i}"));
+    let _ = writeln!(
+      &mut out,
+      "  {:<5} {:<26} {:<18} {:<8} {:>11} {:>10}  {}",
+      sec,
+      comp.model_type.as_deref().unwrap_or("standalone"),
+      format!("{:?}", comp.role),
+      comp.backend_constraint.as_deref().unwrap_or("-"),
+      format_bytes(comp.weight_bytes),
+      format_params(comp.estimated_params),
+      comp.signatures.join(", "),
+    );
+  }
+  if !report.pipeline.edges.is_empty() {
+    let _ = writeln!(&mut out, "  Inferred Dataflow:");
+    for e in &report.pipeline.edges {
+      let _ = writeln!(
+        &mut out,
+        "    {}.{} -> {}.{}  {} {:?}",
+        e.from_component, e.from_port, e.to_component, e.to_port, e.dtype, e.shape,
+      );
+    }
+  }
+
+  // Language Model Backbone
+  if let Some(lm) = &report.language_model {
+    let _ = writeln!(
+      &mut out,
+      "\nLanguage Model Backbone (sig='{}' -> sg#{}, {} layers):",
+      lm.canonical_signature, lm.canonical_subgraph, lm.dimensions.num_layers,
+    );
+    let d = &lm.dimensions;
+    let _ = writeln!(
+      &mut out,
+      "  Dimensions: hidden={} | vocab={} | layers={} | max_ctx={} | heads={:?} | kv_heads={:?} | head_dims={:?} | ffn_dim={:?}",
+      opt_usize_str(d.hidden_size),
+      opt_usize_str(d.vocab_size),
+      d.num_layers,
+      opt_usize_str(d.max_context_length),
+      d.attention_heads,
+      d.kv_heads,
+      d.head_dims,
+      d.intermediate_sizes,
+    );
+    let rs = &lm.residual_stream;
+    let _ = writeln!(
+      &mut out,
+      "  Residual Stream: {:?} | streams={} | shape={:?}{}{}",
+      rs.kind,
+      rs.num_streams,
+      rs.stream_shape,
+      rs.bottleneck_dim
+        .map_or_else(String::new, |b| format!(" | bottleneck={b}")),
+      if rs.uses_stream_write_scaling {
+        " | write_scaling=true"
+      } else {
+        ""
+      },
+    );
+    if let Some(ams) = &lm.attention_mask {
+      let _ = writeln!(
+        &mut out,
+        "  Attention Mask: global={}, local={}, sliding_window={:?}",
+        ams.attention_mask_type.as_deref().unwrap_or("-"),
+        ams.local_attention_mask_type.as_deref().unwrap_or("-"),
+        ams.sliding_window_size,
+      );
+    }
+    if let Some(stem) = &lm.stem {
+      let _ = writeln!(
+        &mut out,
+        "  Stem: {:?} | ops=[{}..{}) | embed_shape={:?} | quant={}",
+        stem.embedding_source,
+        stem.op_range.0,
+        stem.op_range.1,
+        stem.embedding_shape,
+        stem.embedding_quant.as_deref().unwrap_or("-"),
+      );
+    }
+    if let Some(head) = &lm.head {
+      let _ = writeln!(
+        &mut out,
+        "  LM Head: ops=[{}..{}) | shape={:?} | quant={} | final_norm={} | hc_collapse={}",
+        head.op_range.0,
+        head.op_range.1,
+        head.lm_head_shape,
+        head.lm_head_quant.as_deref().unwrap_or("-"),
+        head
+          .final_norm
+          .as_ref()
+          .map_or_else(|| "none".to_owned(), |n| format!("{:?}", n.kind)),
+        head.uses_hyper_connection_collapse,
+      );
+    }
+
+    if !lm.layer_schedule.is_empty() {
+      let _ = writeln!(
+        &mut out,
+        "  Layer Schedule ({} contiguous runs):",
+        lm.layer_schedule.len()
+      );
+      for run in &lm.layer_schedule {
+        if run.start_layer == run.end_layer_inclusive {
+          let _ = writeln!(
+            &mut out,
+            "    L{:<3}        x1   {}",
+            run.start_layer, run.pattern_tag
+          );
+        } else {
+          let _ = writeln!(
+            &mut out,
+            "    L{:<3}..L{:<3}   x{:<3} {}",
+            run.start_layer, run.end_layer_inclusive, run.count, run.pattern_tag
+          );
+        }
+      }
+    }
+
+    if !lm.layers.is_empty() {
+      if options.show_all_layers {
+        let _ = writeln!(&mut out, "  All Layers ({}):", lm.layers.len());
+        for layer in &lm.layers {
+          write_layer_detail_line(&mut out, layer);
+        }
+      } else {
+        let _ = writeln!(
+          &mut out,
+          "  Representative Layer Details (use --all-layers to list all {} layers):",
+          lm.layers.len()
+        );
+        let mut seen_patterns: BTreeSet<&str> = BTreeSet::new();
+        for layer in &lm.layers {
+          let is_new_pattern = seen_patterns.insert(layer.pattern_tag.as_str());
+          if is_new_pattern || !layer.post_layer_injections.is_empty() {
+            write_layer_detail_line(&mut out, layer);
+          }
+        }
+      }
+    }
+
+    if !lm.special_operators.is_empty() {
+      let _ = writeln!(
+        &mut out,
+        "  Special Operators ({} families):",
+        lm.special_operators.len()
+      );
+      for sop in &lm.special_operators {
+        let attrs = sop
+          .sample_attributes
+          .as_ref()
+          .map(|v| format!(" attrs={v}"))
+          .unwrap_or_default();
+        let _ = writeln!(
+          &mut out,
+          "    {:<34} [{}] canon={:<4} total={:<5}{attrs}",
+          sop.name, sop.kind, sop.count_in_canonical_subgraph, sop.count_in_model,
+        );
+      }
+    }
+  }
+
+  // Vision Encoder
+  if let Some(vis) = &report.vision_encoder {
+    let _ = writeln!(
+      &mut out,
+      "\nVision Encoder (Section #{} | sig='{}' -> sg#{}):",
+      vis.section_index.unwrap_or(0),
+      vis.canonical_signature,
+      vis.canonical_subgraph,
+    );
+    let _ = writeln!(
+      &mut out,
+      "  layers={} | hidden={} | heads={} | head_dim={} | mlp={} ({}) | norm={:?} | 2d_rope={} | patches={}",
+      vis.num_layers,
+      opt_usize_str(vis.hidden_size),
+      opt_usize_str(vis.num_heads),
+      opt_usize_str(vis.head_dim),
+      opt_usize_str(vis.mlp_dim),
+      vis.mlp_activation.as_deref().unwrap_or("-"),
+      vis.norm_kind,
+      vis.has_2d_rope,
+      opt_usize_str(vis.patch_count),
+    );
+    let _ = writeln!(
+      &mut out,
+      "  weights={} | est_params={} | out={:?} | adapter_sec={:?} adapter_out={:?}",
+      format_bytes(vis.weight_bytes),
+      format_params(vis.estimated_params),
+      vis.output_shape,
+      vis.adapter_section_index,
+      vis.adapter_output_shape,
+    );
+  }
+
+  // Per-Layer Embedder
+  if let Some(ple) = &report.per_layer_embedder {
+    let _ = writeln!(
+      &mut out,
+      "\nPer-Layer Embedder (Section #{} | sig='{}'):",
+      ple.section_index.unwrap_or(0),
+      ple.signature,
+    );
+    let _ = writeln!(
+      &mut out,
+      "  input={:?} | output={:?} | ngram_window={:?} | lookup_ops={} | weights={} | est_params={}",
+      ple.input_shape,
+      ple.output_shape,
+      ple.ngram_window,
+      ple.num_lookup_tables,
+      format_bytes(ple.weight_bytes),
+      format_params(ple.estimated_params),
+    );
+  }
+
+  // Quantization & Parameter Accounting
+  let qs = &report.quantization_summary;
+  let _ = writeln!(
+    &mut out,
+    "\nQuantization & Parameter Accounting (deduplicated across all components):"
+  );
+  let _ = writeln!(
+    &mut out,
+    "  Total Unique Weights: {} | Est. Logical Params: {} | Quant Scale Tables: {}",
+    format_bytes(qs.total_unique_weight_bytes),
+    format_params(qs.total_estimated_params),
+    format_bytes(qs.quant_scale_bytes),
+  );
+  for b in qs.buckets.iter().take(12) {
+    let _ = writeln!(
+      &mut out,
+      "    {:<8} {:<18} {:>5} tensors  {:>11}  ({} elems)",
+      b.dtype,
+      b.scheme,
+      b.unique_tensors,
+      format_bytes(b.total_bytes),
+      format_params(b.logical_elements),
+    );
+  }
+
+  // HF Config Reconciliation
+  if let Some(rec) = &report.config_reconciliation {
+    let _ = writeln!(
+      &mut out,
+      "\nHuggingFace Config Reconciliation ({}):",
+      rec.config_path
+    );
+    let _ = writeln!(
+      &mut out,
+      "  Summary: {} match | {} divergence | {} config_only | {} binary_only",
+      rec.matches, rec.divergences, rec.config_only, rec.binary_only,
+    );
+    for item in &rec.items {
+      let badge = match item.status {
+        ReconciliationStatus::Match => "MATCH     ",
+        ReconciliationStatus::Divergence => "DIVERGENCE",
+        ReconciliationStatus::ConfigOnly => "CFG_ONLY  ",
+        ReconciliationStatus::BinaryOnly => "BIN_ONLY  ",
+      };
+      let note = item
+        .note
+        .as_deref()
+        .map(|n| format!("  // {n}"))
+        .unwrap_or_default();
+      let _ = writeln!(
+        &mut out,
+        "  [{badge}] {:<34} bin={:<20} cfg={}{note}",
+        item.field,
+        item.binary_value.as_deref().unwrap_or("-"),
+        item.config_value.as_deref().unwrap_or("-"),
+      );
+    }
+  }
+
+  out
+}
+
+fn write_layer_detail_line(out: &mut String, layer: &TransformerLayerArch) {
+  let mixer_desc = format_mixer_short(&layer.mixer);
+  let ffn_desc = layer
+    .ffn
+    .as_ref()
+    .map_or_else(|| "-".to_owned(), format_ffn_short);
+  let _ = writeln!(
+    out,
+    "    L{:<3} ops=[{:>4}..{:<4}) {:<26} | {} | {} | {} ({})",
+    layer.layer_index,
+    layer.op_range.0,
+    layer.op_range.1,
+    layer.pattern_tag,
+    mixer_desc,
+    ffn_desc,
+    format_bytes(layer.weight_bytes),
+    layer.weight_quant_schemes.join(", "),
+  );
+  for inj in &layer.post_layer_injections {
+    let _ = writeln!(
+      out,
+      "      + post-L{} {:?} ops=[{}..{}) conv_steps={} kernel={:?} ple_shape={:?} states={:?} ({})",
+      layer.layer_index,
+      inj.kind,
+      inj.op_range.0,
+      inj.op_range.1,
+      inj.conv_steps,
+      inj.conv_kernel,
+      inj.ple_input_shape,
+      inj.state_names,
+      format_bytes(inj.weight_bytes),
+    );
+  }
+}
+
+fn format_mixer_short(m: &MixerBlock) -> String {
+  let mut parts = Vec::new();
+  match m.kind {
+    MixerKind::GatedDeltaNet => {
+      if let Some(g) = &m.gated_delta {
+        parts.push(format!(
+          "GDN(conv_k={:?}, state={:?}, gate={:?})",
+          g.conv_kernel, g.state_shape, g.output_gate_type
+        ));
+      } else {
+        parts.push("GDN".to_owned());
+      }
+    }
+    MixerKind::SparseAttention => {
+      parts.push(format!(
+        "QSA({:?}Q/{:?}KV d={:?})",
+        m.num_heads, m.num_kv_heads, m.head_dim
+      ));
+      if let Some(idx) = &m.sparse_indexer {
+        parts.push(format!(
+          "idx(topk={:?}, x{:?})",
+          idx.block_topk, idx.compress_ratio
+        ));
+      }
+    }
+    MixerKind::SlidingWindowAttention => {
+      parts.push(format!(
+        "SWA({:?}Q/{:?}KV d={:?}, win={:?})",
+        m.num_heads,
+        m.num_kv_heads,
+        m.head_dim,
+        m.kv_cache.as_ref().and_then(|k| k.sliding_window_size)
+      ));
+    }
+    MixerKind::FullAttention => {
+      parts.push(format!(
+        "GQA({:?}Q/{:?}KV d={:?})",
+        m.num_heads, m.num_kv_heads, m.head_dim
+      ));
+      if let Some(shared) = m.kv_cache.as_ref().and_then(|k| k.shared_from_layer) {
+        parts.push(format!("kv_shared_from=L{shared}"));
+      }
+    }
+    MixerKind::NpuDispatchOpaque => parts.push("NPU_DISPATCH".to_owned()),
+    MixerKind::Unknown => parts.push("Unknown".to_owned()),
+  }
+  if m.qk_norm {
+    parts.push("qk_norm".to_owned());
+  }
+  if m.output_gate {
+    parts.push("out_gate".to_owned());
+  }
+  if m.norms.iter().any(|n| n.placement == NormPlacement::Post) {
+    parts.push("post_norm".to_owned());
+  }
+  if let Some(r) = &m.rope
+    && let Some(p) = r.proportion
+    && (p - 1.0).abs() > 1e-3
+  {
+    parts.push(format!("rope={:.0}%", p * 100.0));
+  }
+  parts.join(" ")
+}
+
+fn format_ffn_short(f: &FfnBlock) -> String {
+  match f.kind {
+    FfnKind::MoE => {
+      if let Some(m) = &f.moe {
+        let shared = m
+          .shared_expert
+          .as_ref()
+          .map(|s| {
+            format!(
+              "+Shared({:?}{})",
+              s.intermediate_size,
+              if s.has_scalar_sigmoid_gate {
+                ",sig_gate"
+              } else {
+                ""
+              }
+            )
+          })
+          .unwrap_or_default();
+        format!(
+          "MoE({:?}E/top{:?} h={:?} {:?}){shared}",
+          m.num_experts, m.num_active_experts, m.expert_intermediate_size, m.weight_type
+        )
+      } else {
+        "MoE".to_owned()
+      }
+    }
+    _ => format!(
+      "{:?}({}{})",
+      f.kind,
+      opt_usize_str(f.intermediate_size),
+      if f.norms.iter().any(|n| n.placement == NormPlacement::Post) {
+        ",post_norm"
+      } else {
+        ""
+      }
+    ),
+  }
+}
+
+fn opt_usize_str(v: Option<usize>) -> String {
+  v.map_or_else(|| "-".to_owned(), |n| n.to_string())
+}
+
+/// Exports a high-level Level-1 + Level-2 architecture diagram as Graphviz DOT.
+pub fn architecture_to_dot(report: &ArchitectureReport) -> String {
+  let mut out = String::new();
+  let _ = writeln!(&mut out, "digraph litertlm_arch {{");
+  let _ = writeln!(&mut out, "  rankdir=TB;");
+  let _ = writeln!(
+    &mut out,
+    "  node [fontname=\"Helvetica\", fontsize=10, style=\"filled,rounded\", shape=box];"
+  );
+  let _ = writeln!(&mut out, "  edge [fontname=\"Helvetica\", fontsize=9];");
+
+  // Level-1 System Pipeline cluster
+  let _ = writeln!(&mut out, "  subgraph cluster_pipeline {{");
+  let _ = writeln!(&mut out, "    label=\"Level 1: System Pipeline\";");
+  let _ = writeln!(&mut out, "    style=rounded; color=\"#94A3B8\";");
+  for (idx, comp) in report.pipeline.components.iter().enumerate() {
+    let label = format!(
+      "{}\n{:?} | {} ({})",
+      comp.model_type.as_deref().unwrap_or("standalone"),
+      comp.role,
+      format_bytes(comp.weight_bytes),
+      format_params(comp.estimated_params),
+    );
+    let (fill, border) = match comp.role {
+      crate::arch::ComponentRole::LanguageModel => ("#EDE9FE", "#7C3AED"),
+      crate::arch::ComponentRole::VisionEncoder | crate::arch::ComponentRole::VisionAdapter => {
+        ("#E0F2FE", "#0284C7")
+      }
+      crate::arch::ComponentRole::PerLayerEmbedder => ("#FEF3C7", "#D97706"),
+      crate::arch::ComponentRole::Embedder => ("#DCFCE7", "#16A34A"),
+      _ => ("#F1F5F9", "#64748B"),
+    };
+    let _ = writeln!(
+      &mut out,
+      "    comp_{idx} [label=\"{}\", fillcolor=\"{fill}\", color=\"{border}\"];",
+      escape_dot(&label),
+    );
+  }
+  for e in &report.pipeline.edges {
+    let from_idx = report.pipeline.components.iter().position(|c| {
+      let lbl = match (c.section_index, c.model_type.as_deref()) {
+        (Some(i), Some(mt)) => format!("{mt} (#{i})"),
+        (Some(i), None) => format!("model (#{i})"),
+        (None, Some(mt)) => mt.to_owned(),
+        (None, None) => "standalone".to_owned(),
+      };
+      lbl == e.from_component
+    });
+    let to_idx = report.pipeline.components.iter().position(|c| {
+      let lbl = match (c.section_index, c.model_type.as_deref()) {
+        (Some(i), Some(mt)) => format!("{mt} (#{i})"),
+        (Some(i), None) => format!("model (#{i})"),
+        (None, Some(mt)) => mt.to_owned(),
+        (None, None) => "standalone".to_owned(),
+      };
+      lbl == e.to_component
+    });
+    if let (Some(fi), Some(ti)) = (from_idx, to_idx) {
+      let elabel = format!(
+        "{} -> {}\n{} {:?}",
+        e.from_port, e.to_port, e.dtype, e.shape
+      );
+      let _ = writeln!(
+        &mut out,
+        "    comp_{fi} -> comp_{ti} [label=\"{}\", color=\"#475569\"];",
+        escape_dot(&elabel),
+      );
+    }
+  }
+  let _ = writeln!(&mut out, "  }}");
+
+  // Level-2 Language Model Backbone cluster
+  if let Some(lm) = &report.language_model {
+    let _ = writeln!(&mut out, "  subgraph cluster_lm {{");
+    let _ = writeln!(
+      &mut out,
+      "    label=\"Level 2: Language Model Backbone ({} layers, hidden={}, vocab={})\";",
+      lm.dimensions.num_layers,
+      opt_usize_str(lm.dimensions.hidden_size),
+      opt_usize_str(lm.dimensions.vocab_size),
+    );
+    let _ = writeln!(&mut out, "    style=rounded; color=\"#7C3AED\";");
+
+    let mut prev_node: Option<String> = None;
+    if let Some(stem) = &lm.stem {
+      let lbl = format!(
+        "Stem ({:?})\nops [{}..{}) | shape {:?}",
+        stem.embedding_source, stem.op_range.0, stem.op_range.1, stem.embedding_shape
+      );
+      let _ = writeln!(
+        &mut out,
+        "    lm_stem [label=\"{}\", fillcolor=\"#DCFCE7\", color=\"#16A34A\"];",
+        escape_dot(&lbl),
+      );
+      prev_node = Some("lm_stem".to_owned());
+    }
+
+    if lm.residual_stream.kind == ResidualStreamKind::MultiStreamHyperConnection {
+      let lbl = format!(
+        "Multi-Stream Residual Highway\n{} streams | shape {:?} | bottleneck {:?}",
+        lm.residual_stream.num_streams,
+        lm.residual_stream.stream_shape,
+        lm.residual_stream.bottleneck_dim,
+      );
+      let _ = writeln!(
+        &mut out,
+        "    lm_stream [label=\"{}\", shape=hexagon, fillcolor=\"#FCE7F3\", color=\"#DB2777\"];",
+        escape_dot(&lbl),
+      );
+      if let Some(prev) = &prev_node {
+        let _ = writeln!(&mut out, "    {prev} -> lm_stream;");
+      }
+      prev_node = Some("lm_stream".to_owned());
+    }
+
+    for (run_idx, run) in lm.layer_schedule.iter().enumerate() {
+      let rep = lm.layers.get(run.start_layer);
+      let op_start = rep.map_or(0, |l| l.op_range.0);
+      let op_end = lm
+        .layers
+        .get(run.end_layer_inclusive)
+        .map_or(op_start, |l| l.op_range.1);
+      let detail = rep.map_or_else(String::new, |l| {
+        format!(
+          "\n{} | {}",
+          format_mixer_short(&l.mixer),
+          l.ffn
+            .as_ref()
+            .map_or_else(|| "-".to_owned(), format_ffn_short)
+        )
+      });
+      let range_lbl = if run.start_layer == run.end_layer_inclusive {
+        format!("L{}", run.start_layer)
+      } else {
+        format!(
+          "L{}..L{} (x{})",
+          run.start_layer, run.end_layer_inclusive, run.count
+        )
+      };
+      let lbl = format!(
+        "{range_lbl}: {}\nops [{op_start}..{op_end}){detail}",
+        run.pattern_tag
+      );
+      let (fill, border) = if run.pattern_tag.contains("GatedDeltaNet") {
+        ("#FEF3C7", "#D97706")
+      } else if run.pattern_tag.contains("QSA") {
+        ("#EDE9FE", "#7C3AED")
+      } else if run.pattern_tag.contains("SWA") {
+        ("#E0F2FE", "#0284C7")
+      } else {
+        ("#F8FAFC", "#475569")
+      };
+      let node_id = format!("lm_run_{run_idx}");
+      let _ = writeln!(
+        &mut out,
+        "    {node_id} [label=\"{}\", fillcolor=\"{fill}\", color=\"{border}\"];",
+        escape_dot(&lbl),
+      );
+      if let Some(prev) = &prev_node {
+        let _ = writeln!(&mut out, "    {prev} -> {node_id};");
+      }
+      prev_node = Some(node_id);
+
+      // Emit any inter-layer PLE injection inside this run.
+      for layer_i in run.start_layer..=run.end_layer_inclusive {
+        if let Some(layer) = lm.layers.get(layer_i) {
+          for (inj_idx, inj) in layer.post_layer_injections.iter().enumerate() {
+            let inj_id = format!("lm_inj_{layer_i}_{inj_idx}");
+            let ilbl = format!(
+              "Post-L{layer_i} {:?}\nops [{}..{}) | {}x short_conv (k={:?})",
+              inj.kind, inj.op_range.0, inj.op_range.1, inj.conv_steps, inj.conv_kernel
+            );
+            let _ = writeln!(
+              &mut out,
+              "    {inj_id} [label=\"{}\", shape=component, fillcolor=\"#FFEDD5\", color=\"#EA580C\"];",
+              escape_dot(&ilbl),
+            );
+            if let Some(prev) = &prev_node {
+              let _ = writeln!(
+                &mut out,
+                "    {prev} -> {inj_id} [style=dashed, color=\"#EA580C\"];"
+              );
+            }
+            if inj.kind == InterLayerKind::PleInjection {
+              prev_node = Some(inj_id);
+            }
+          }
+        }
+      }
+    }
+
+    if let Some(head) = &lm.head {
+      let lbl = format!(
+        "LM Head\nops [{}..{}) | shape {:?} | {}",
+        head.op_range.0,
+        head.op_range.1,
+        head.lm_head_shape,
+        head.lm_head_quant.as_deref().unwrap_or("-"),
+      );
+      let _ = writeln!(
+        &mut out,
+        "    lm_head [label=\"{}\", fillcolor=\"#DCFCE7\", color=\"#16A34A\"];",
+        escape_dot(&lbl),
+      );
+      if let Some(prev) = &prev_node {
+        let _ = writeln!(&mut out, "    {prev} -> lm_head;");
+      }
+    }
+
+    let _ = writeln!(&mut out, "  }}");
+  }
+
+  let _ = writeln!(&mut out, "}}");
+  out
 }
 
 #[cfg(test)]

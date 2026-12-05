@@ -3,12 +3,22 @@ use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
 
-use parse_litertlm::export::{self, DotOptions, SubgraphSelector, SummaryOptions};
+use parse_litertlm::arch::{analyze_architecture, analyze_standalone_model};
+use parse_litertlm::export::{
+  self, ArchSummaryOptions, DotOptions, SubgraphSelector, SummaryOptions,
+};
+use parse_litertlm::hf_config::{load_hf_config, reconcile_config};
 use parse_litertlm::{
   ParseError, ParseOptions, Sha256CheckStatus, parse_litertlm_file, parse_tflite_file,
 };
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum DotLevel {
+  Op,
+  Arch,
+}
 
 #[derive(Debug, Parser)]
 #[command(
@@ -62,19 +72,46 @@ enum Command {
     verify_sha256: bool,
   },
 
-  /// Export a subgraph (with optional composite expansion and op slicing) as Graphviz DOT.
+  /// Recover high-level neural architecture (system pipeline, layers, quant, optional HF config reconciliation).
+  Arch {
+    /// Path to a .litertlm (or standalone .tflite) file.
+    file: PathBuf,
+    /// Optional local HuggingFace config.json file or model repo directory for cross-verification.
+    #[arg(long)]
+    config: Option<PathBuf>,
+    /// Emit structured ArchitectureReport JSON instead of human-readable terminal text.
+    #[arg(long)]
+    json: bool,
+    /// Emit compact single-line JSON (implies --json).
+    #[arg(long)]
+    compact: bool,
+    /// Write output to this file instead of stdout.
+    #[arg(short, long)]
+    output: Option<PathBuf>,
+    /// List every individual Transformer layer row in terminal output.
+    #[arg(long)]
+    all_layers: bool,
+  },
+
+  /// Export a subgraph or high-level architecture diagram as Graphviz DOT.
   Dot {
     /// Path to a .litertlm (or standalone .tflite) file.
     file: PathBuf,
     /// Write DOT graph to this file instead of stdout.
     #[arg(short, long)]
     output: Option<PathBuf>,
+    /// Graph abstraction level: op-level DAG (default) or high-level architecture blocks.
+    #[arg(long, value_enum, default_value_t = DotLevel::Op)]
+    level: DotLevel,
     /// Select a specific TFLiteModel section index (defaults to the first TFLiteModel section).
     #[arg(long)]
     section: Option<usize>,
-    /// Subgraph index, subgraph name, or SignatureDef key (defaults to subgraph 0).
+    /// Subgraph index, subgraph name, or SignatureDef key (defaults to subgraph 0, or canonical decode with --layer).
     #[arg(long)]
     subgraph: Option<String>,
+    /// Slice op-level DOT directly to recovered Transformer layer N on the canonical decode subgraph.
+    #[arg(long)]
+    layer: Option<usize>,
     /// Expand STABLEHLO_COMPOSITE and control-flow target subgraphs into nested clusters.
     #[arg(long)]
     expand_composites: bool,
@@ -164,38 +201,128 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
       Ok(ExitCode::SUCCESS)
     }
 
+    Command::Arch {
+      file,
+      config,
+      json,
+      compact,
+      output,
+      all_layers,
+    } => {
+      let opts = ParseOptions::default();
+      let mut report = if detect_standalone_tflite(&file)? {
+        let model = parse_tflite_file(&file, &opts).map_err(|e| e.to_string())?;
+        analyze_standalone_model(&model)
+      } else {
+        let dag = parse_litertlm_file(&file, &opts).map_err(|e| e.to_string())?;
+        analyze_architecture(&dag)
+      };
+
+      if let Some(cfg_path) = config.as_deref() {
+        let hf_cfg = load_hf_config(cfg_path).map_err(|e| e.to_string())?;
+        report.config_reconciliation = Some(reconcile_config(&report, &hf_cfg));
+      }
+
+      let rendered = if json || compact {
+        serialize_json(&report, compact)?
+      } else {
+        export::format_architecture_report(
+          &report,
+          &ArchSummaryOptions {
+            show_all_layers: all_layers,
+          },
+        )
+      };
+      write_output(output.as_deref(), &rendered)?;
+      Ok(ExitCode::SUCCESS)
+    }
+
     Command::Dot {
       file,
       output,
+      level,
       section,
       subgraph,
+      layer,
       expand_composites,
       include_weights,
       op_range,
     } => {
+      if level == DotLevel::Arch {
+        if layer.is_some() || op_range.is_some() {
+          return Err("--level arch cannot be combined with --layer or --op-range".to_owned());
+        }
+        let opts = ParseOptions::default();
+        let report = if detect_standalone_tflite(&file)? {
+          let model = parse_tflite_file(&file, &opts).map_err(|e| e.to_string())?;
+          analyze_standalone_model(&model)
+        } else {
+          let dag = parse_litertlm_file(&file, &opts).map_err(|e| e.to_string())?;
+          analyze_architecture(&dag)
+        };
+        let dot = export::architecture_to_dot(&report);
+        write_output(output.as_deref(), &dot)?;
+        return Ok(ExitCode::SUCCESS);
+      }
+
+      if layer.is_some() && op_range.is_some() {
+        return Err("--layer and --op-range are mutually exclusive".to_owned());
+      }
+
       let parsed_range = op_range.as_deref().map(parse_op_range).transpose()?;
-      let selector = subgraph.map(parse_subgraph_selector);
+      let mut selector = subgraph.map(parse_subgraph_selector);
       let opts = ParseOptions {
         section_filter: section,
         ..ParseOptions::default()
       };
 
-      let model = if detect_standalone_tflite(&file)? {
-        parse_tflite_file(&file, &opts).map_err(|e| e.to_string())?
+      let (model, resolved_range) = if detect_standalone_tflite(&file)? {
+        let model = parse_tflite_file(&file, &opts).map_err(|e| e.to_string())?;
+        let range = if let Some(layer_idx) = layer {
+          let report = analyze_standalone_model(&model);
+          let (sg_idx, r) = resolve_layer_range(&report, layer_idx)?;
+          if selector.is_none() {
+            selector = Some(SubgraphSelector::Index(sg_idx));
+          }
+          Some(r)
+        } else {
+          parsed_range
+        };
+        (model, range)
       } else {
         let dag = parse_litertlm_file(&file, &opts).map_err(|e| e.to_string())?;
-        dag
-          .models
-          .into_iter()
-          .next()
-          .ok_or_else(|| "container does not contain any TFLiteModel section".to_owned())?
+        let (target_section, range) = if let Some(layer_idx) = layer {
+          let report = analyze_architecture(&dag);
+          let (sg_idx, r) = resolve_layer_range(&report, layer_idx)?;
+          if selector.is_none() {
+            selector = Some(SubgraphSelector::Index(sg_idx));
+          }
+          let lm_sec = report.language_model.and_then(|lm| lm.section_index);
+          (lm_sec, Some(r))
+        } else {
+          (section, parsed_range)
+        };
+        let model = if let Some(sec) = target_section {
+          dag
+            .models
+            .into_iter()
+            .find(|m| m.section_index == Some(sec))
+            .ok_or_else(|| format!("TFLiteModel section #{sec} not found"))?
+        } else {
+          dag
+            .models
+            .into_iter()
+            .next()
+            .ok_or_else(|| "container does not contain any TFLiteModel section".to_owned())?
+        };
+        (model, range)
       };
 
       let dot_opts = DotOptions {
         subgraph: selector,
         expand_composites,
         include_weights,
-        op_range: parsed_range,
+        op_range: resolved_range,
       };
       let dot = export::to_dot(&model, &dot_opts).map_err(|e| e.to_string())?;
       write_output(output.as_deref(), &dot)?;
@@ -259,6 +386,23 @@ fn parse_subgraph_selector(raw: String) -> SubgraphSelector {
   } else {
     SubgraphSelector::NameOrSignature(raw)
   }
+}
+
+fn resolve_layer_range(
+  report: &parse_litertlm::ArchitectureReport,
+  layer_idx: usize,
+) -> Result<(usize, (usize, usize)), String> {
+  let lm = report
+    .language_model
+    .as_ref()
+    .ok_or_else(|| "no language model backbone recovered for --layer".to_owned())?;
+  let layer = lm.layers.get(layer_idx).ok_or_else(|| {
+    format!(
+      "layer index {layer_idx} out of bounds (model has {} recovered layers)",
+      lm.layers.len()
+    )
+  })?;
+  Ok((lm.canonical_subgraph, layer.op_range))
 }
 
 fn parse_op_range(raw: &str) -> Result<(usize, usize), String> {
@@ -335,5 +479,48 @@ mod tests {
       parse_subgraph_selector("prefill_128".to_owned()),
       SubgraphSelector::NameOrSignature("prefill_128".to_owned())
     );
+
+    let arch_cli = Cli::try_parse_from([
+      "parse-litertlm",
+      "arch",
+      "model.litertlm",
+      "--config",
+      "/tmp/hf-repo",
+      "--json",
+      "--compact",
+    ])
+    .expect("arch cli parse");
+    match arch_cli.command {
+      Command::Arch {
+        config,
+        json,
+        compact,
+        ..
+      } => {
+        assert_eq!(config.as_deref(), Some(Path::new("/tmp/hf-repo")));
+        assert!(json);
+        assert!(compact);
+      }
+      other => panic!("unexpected command: {other:?}"),
+    }
+
+    let dot_arch =
+      Cli::try_parse_from(["parse-litertlm", "dot", "model.litertlm", "--level", "arch"])
+        .expect("dot arch parse");
+    assert!(matches!(
+      dot_arch.command,
+      Command::Dot {
+        level: DotLevel::Arch,
+        ..
+      }
+    ));
+
+    let dot_layer =
+      Cli::try_parse_from(["parse-litertlm", "dot", "model.litertlm", "--layer", "3"])
+        .expect("dot layer parse");
+    assert!(matches!(
+      dot_layer.command,
+      Command::Dot { layer: Some(3), .. }
+    ));
   }
 }

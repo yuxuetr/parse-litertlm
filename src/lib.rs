@@ -35,7 +35,10 @@ pub use crate::dag::{
   TensorStorage, WeightSectionRef, WeightSummary,
 };
 pub use crate::error::ParseError;
-pub use crate::export::{DotOptions, SubgraphSelector, SummaryOptions};
+pub use crate::export::{
+  ArchSummaryOptions, DotOptions, SubgraphSelector, SummaryOptions, architecture_to_dot,
+  format_architecture_report,
+};
 pub use crate::hf_config::{
   ConfigReconciliation, HfModelConfig, HfTextConfig, HfVisionConfig, ReconciliationItem,
   ReconciliationStatus, load_hf_config, parse_hf_config_str, reconcile_config,
@@ -202,6 +205,21 @@ pub fn parse_tflite_file(
     source,
   })?;
   tflite::parse_tflite_bytes(&mmap, ModelContext::default(), options)
+}
+
+/// Opens a `.litertlm` file, parses its full DAG, recovers its Level-4 [`ArchitectureReport`],
+/// and optionally reconciles against a local HuggingFace `config.json` file or directory.
+pub fn analyze_litertlm_file(
+  path: impl AsRef<Path>,
+  config_path: Option<&Path>,
+) -> Result<ArchitectureReport, ParseError> {
+  let dag = parse_litertlm_file(path, &ParseOptions::default())?;
+  let mut report = arch::analyze_architecture(&dag);
+  if let Some(cfg_path) = config_path {
+    let hf_cfg = hf_config::load_hf_config(cfg_path)?;
+    report.config_reconciliation = Some(hf_config::reconcile_config(&report, &hf_cfg));
+  }
+  Ok(report)
 }
 
 /// Returns `true` if the byte slice begins with the `"TFL3"` FlatBuffer file identifier at `[4, 8)`.
