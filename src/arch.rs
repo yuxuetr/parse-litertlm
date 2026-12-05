@@ -684,14 +684,25 @@ pub fn analyze_architecture(dag: &ContainerDag) -> ArchitectureReport {
 pub fn analyze_standalone_model(model: &ModelDag) -> ArchitectureReport {
   let (components, quantization_summary) =
     build_components_and_quant_summary(std::slice::from_ref(model), &[]);
-  let language_model = analyze_language_model(model, None);
-  let vision_encoder = if language_model
-    .as_ref()
-    .is_none_or(|lm| lm.layers.is_empty())
-  {
-    analyze_vision_encoder(model, None)
+  let is_explicit_vision = ComponentRole::from_model_type(model.model_type.as_deref())
+    == ComponentRole::VisionEncoder
+    || model.signatures.iter().any(|s| {
+      s.signature_key.to_ascii_lowercase().contains("vision")
+        || s
+          .inputs
+          .iter()
+          .any(|p| matches!(p.name.as_str(), "images" | "pixel_values"))
+    });
+  let (language_model, vision_encoder) = if is_explicit_vision {
+    (None, analyze_vision_encoder(model, None))
   } else {
-    None
+    let lm = analyze_language_model(model, None);
+    let vis = if lm.as_ref().is_none_or(|m| m.layers.is_empty()) {
+      analyze_vision_encoder(model, None)
+    } else {
+      None
+    };
+    (lm, vis)
   };
 
   ArchitectureReport {
@@ -5641,5 +5652,1169 @@ mod tests {
         .and_then(|i| i.block_topk),
       Some(512)
     );
+  }
+
+  /// Helper to build a synthetic 2-layer Vision Transformer `ModelDag` for testing
+  /// `analyze_vision_encoder`, `gelu(approx)`/`gelu(exact)`, 2D RoPE, and pipeline edges.
+  fn build_synthetic_vit_model(section_index: Option<usize>, gelu_approx: bool) -> ModelDag {
+    let mut tensors = Vec::new();
+    let mut ops = Vec::new();
+    let mut add_t = |name: &str,
+                     dtype: &str,
+                     shape: Vec<i32>,
+                     role: TensorRole,
+                     storage: TensorStorage|
+     -> usize {
+      let idx = tensors.len();
+      tensors.push(mk_tensor(
+        idx, name, dtype, shape, role, None, storage, None,
+      ));
+      idx
+    };
+
+    let t_img0 = add_t(
+      "images",
+      "FLOAT32",
+      vec![1, 16, 768],
+      TensorRole::GraphInput,
+      TensorStorage::None,
+    );
+    let t_img1 = add_t(
+      "images_t1",
+      "FLOAT32",
+      vec![1, 16, 768],
+      TensorRole::GraphInput,
+      TensorStorage::None,
+    );
+    let t_pos = add_t(
+      "positions_xy",
+      "INT32",
+      vec![1, 16, 2],
+      TensorRole::GraphInput,
+      TensorStorage::None,
+    );
+    let t_cos = add_t(
+      "rope_cos",
+      "FLOAT32",
+      vec![1, 16, 64],
+      TensorRole::Activation,
+      TensorStorage::None,
+    );
+    let t_sin = add_t(
+      "rope_sin",
+      "FLOAT32",
+      vec![1, 16, 64],
+      TensorRole::Activation,
+      TensorStorage::None,
+    );
+    ops.push(mk_op(
+      ops.len(),
+      "COS",
+      vec![t_pos],
+      vec![t_cos],
+      None,
+      None,
+      None,
+    ));
+    ops.push(mk_op(
+      ops.len(),
+      "SIN",
+      vec![t_pos],
+      vec![t_sin],
+      None,
+      None,
+      None,
+    ));
+
+    // Patch projection stem -> [1, 16, 256] residual spine seed.
+    let w_patch = add_t(
+      "patch_w",
+      "FLOAT32",
+      vec![256, 768],
+      TensorRole::Constant,
+      TensorStorage::Inline {
+        buffer_index: 1,
+        size_bytes: 256 * 768 * 4,
+      },
+    );
+    let mut cur = add_t(
+      "patch_emb",
+      "FLOAT32",
+      vec![1, 16, 256],
+      TensorRole::Activation,
+      TensorStorage::None,
+    );
+    ops.push(mk_op(
+      ops.len(),
+      "FULLY_CONNECTED",
+      vec![t_img0, w_patch],
+      vec![cur],
+      None,
+      None,
+      None,
+    ));
+
+    let mut next_buf = 2u32;
+    for l in 0..2usize {
+      // Attention residual segment: LayerNorm (MEAN+SUB+RSQRT) + RESHAPE [1,16,4,64] + BMM + SOFTMAX + ADD.
+      let t_mean = add_t(
+        &format!("l{l}_mean"),
+        "FLOAT32",
+        vec![1, 16, 1],
+        TensorRole::Activation,
+        TensorStorage::None,
+      );
+      let t_sub = add_t(
+        &format!("l{l}_sub"),
+        "FLOAT32",
+        vec![1, 16, 256],
+        TensorRole::Activation,
+        TensorStorage::None,
+      );
+      let t_rsqrt = add_t(
+        &format!("l{l}_rsqrt"),
+        "FLOAT32",
+        vec![1, 16, 256],
+        TensorRole::Activation,
+        TensorStorage::None,
+      );
+      let t_heads = add_t(
+        &format!("l{l}_q"),
+        "FLOAT32",
+        vec![1, 16, 4, 64],
+        TensorRole::Activation,
+        TensorStorage::None,
+      );
+      let t_bmm = add_t(
+        &format!("l{l}_bmm"),
+        "FLOAT32",
+        vec![1, 4, 16, 16],
+        TensorRole::Activation,
+        TensorStorage::None,
+      );
+      let t_sm = add_t(
+        &format!("l{l}_sm"),
+        "FLOAT32",
+        vec![1, 4, 16, 16],
+        TensorRole::Activation,
+        TensorStorage::None,
+      );
+      let t_attn_out = add_t(
+        &format!("l{l}_attn_out"),
+        "FLOAT32",
+        vec![1, 16, 256],
+        TensorRole::Activation,
+        TensorStorage::None,
+      );
+      let t_after_attn = add_t(
+        &format!("l{l}_res1"),
+        "FLOAT32",
+        vec![1, 16, 256],
+        TensorRole::Activation,
+        TensorStorage::None,
+      );
+
+      ops.push(mk_op(
+        ops.len(),
+        "MEAN",
+        vec![cur],
+        vec![t_mean],
+        None,
+        None,
+        None,
+      ));
+      ops.push(mk_op(
+        ops.len(),
+        "SUB",
+        vec![cur, t_mean],
+        vec![t_sub],
+        None,
+        None,
+        None,
+      ));
+      ops.push(mk_op(
+        ops.len(),
+        "RSQRT",
+        vec![t_sub],
+        vec![t_rsqrt],
+        None,
+        None,
+        None,
+      ));
+      ops.push(mk_op(
+        ops.len(),
+        "RESHAPE",
+        vec![t_rsqrt],
+        vec![t_heads],
+        None,
+        None,
+        None,
+      ));
+      ops.push(mk_op(
+        ops.len(),
+        "BATCH_MATMUL",
+        vec![t_heads, t_cos],
+        vec![t_bmm],
+        None,
+        None,
+        None,
+      ));
+      ops.push(mk_op(
+        ops.len(),
+        "SOFTMAX",
+        vec![t_bmm],
+        vec![t_sm],
+        None,
+        None,
+        None,
+      ));
+      ops.push(mk_op(
+        ops.len(),
+        "RESHAPE",
+        vec![t_sm],
+        vec![t_attn_out],
+        None,
+        None,
+        None,
+      ));
+      ops.push(mk_op(
+        ops.len(),
+        "ADD",
+        vec![cur, t_attn_out],
+        vec![t_after_attn],
+        None,
+        None,
+        None,
+      ));
+
+      // MLP residual segment: FC(up) + GELU(approximate=gelu_approx) + FC(down [256, 1024]) + ADD.
+      let w_up = add_t(
+        &format!("l{l}_up_w"),
+        "FLOAT32",
+        vec![1024, 256],
+        TensorRole::Constant,
+        TensorStorage::Inline {
+          buffer_index: next_buf,
+          size_bytes: 1024 * 256 * 4,
+        },
+      );
+      next_buf += 1;
+      let w_down = add_t(
+        &format!("l{l}_down_w"),
+        "FLOAT32",
+        vec![256, 1024],
+        TensorRole::Constant,
+        TensorStorage::Inline {
+          buffer_index: next_buf,
+          size_bytes: 256 * 1024 * 4,
+        },
+      );
+      next_buf += 1;
+      let t_up = add_t(
+        &format!("l{l}_up"),
+        "FLOAT32",
+        vec![1, 16, 1024],
+        TensorRole::Activation,
+        TensorStorage::None,
+      );
+      let t_act = add_t(
+        &format!("l{l}_gelu"),
+        "FLOAT32",
+        vec![1, 16, 1024],
+        TensorRole::Activation,
+        TensorStorage::None,
+      );
+      let t_down = add_t(
+        &format!("l{l}_down"),
+        "FLOAT32",
+        vec![1, 16, 256],
+        TensorRole::Activation,
+        TensorStorage::None,
+      );
+      let t_after_mlp = add_t(
+        &format!("l{l}_res2"),
+        "FLOAT32",
+        vec![1, 16, 256],
+        if l == 1 {
+          TensorRole::GraphOutput
+        } else {
+          TensorRole::Activation
+        },
+        TensorStorage::None,
+      );
+
+      ops.push(mk_op(
+        ops.len(),
+        "FULLY_CONNECTED",
+        vec![t_after_attn, w_up],
+        vec![t_up],
+        None,
+        None,
+        None,
+      ));
+      let mut gelu_op = mk_op(ops.len(), "GELU", vec![t_up], vec![t_act], None, None, None);
+      gelu_op.builtin_options_type = Some("GeluOptions".to_owned());
+      gelu_op.builtin_options = Some(serde_json::json!({"approximate": gelu_approx}));
+      ops.push(gelu_op);
+      ops.push(mk_op(
+        ops.len(),
+        "FULLY_CONNECTED",
+        vec![t_act, w_down],
+        vec![t_down],
+        None,
+        None,
+        None,
+      ));
+      ops.push(mk_op(
+        ops.len(),
+        "ADD",
+        vec![t_after_attn, t_down],
+        vec![t_after_mlp],
+        None,
+        None,
+        None,
+      ));
+      cur = t_after_mlp;
+    }
+
+    wire_producers_and_consumers(&mut tensors, &ops);
+    ModelDag {
+      section_index,
+      model_type: section_index.map(|_| "tf_lite_vision_encoder".to_owned()),
+      backend_constraint: None,
+      tflite_version: 3,
+      description: None,
+      metadata: Vec::new(),
+      signatures: vec![SignatureInfo {
+        signature_key: "vision_768".to_owned(),
+        subgraph_index: 0,
+        inputs: vec![
+          SignaturePort {
+            name: "images".to_owned(),
+            tensor_index: t_img0,
+          },
+          SignaturePort {
+            name: "images_t1".to_owned(),
+            tensor_index: t_img1,
+          },
+          SignaturePort {
+            name: "positions_xy".to_owned(),
+            tensor_index: t_pos,
+          },
+        ],
+        outputs: vec![SignaturePort {
+          name: "features".to_owned(),
+          tensor_index: cur,
+        }],
+      }],
+      external_buffer_groups: Vec::new(),
+      operator_histogram: BTreeMap::new(),
+      weight_summary: WeightSummary::default(),
+      state_feedback_edges: Vec::new(),
+      subgraph_call_edges: Vec::new(),
+      subgraphs: vec![SubgraphDag {
+        index: 0,
+        name: Some("vision_768".to_owned()),
+        signature_keys: vec!["vision_768".to_owned()],
+        inputs: vec![t_img0, t_img1, t_pos],
+        outputs: vec![cur],
+        tensors,
+        operators: ops,
+        edges: Vec::new(),
+      }],
+    }
+  }
+
+  /// Multi-component container regression test covering:
+  /// - Unfused `odml.runtime_bmm` GQA + 1-hop `RESHAPE` `attention_scale` (Nanbeige4.1-3B pattern)
+  /// - Unfused GELU FFN with `gelu_approximate = Some(false)`
+  /// - 2-layer Vision Encoder (`analyze_vision_encoder` + `gelu(approx)` + 2D RoPE + LayerNorm)
+  /// - Per-Layer Embedder (`analyze_per_layer_embedder` with 3-gram window + 2 lookups)
+  /// - Cross-component `infer_pipeline_edges` across Embedder, PLE, VisionEncoder, VisionAdapter, LM
+  #[test]
+  fn recovers_vision_encoder_ple_pipeline_edges_and_unfused_bmm_attention_scale() {
+    // 1) Primary Language Model with unfused `odml.runtime_bmm` + 1-hop RESHAPE attention_scale + GELU(exact) FFN.
+    let mut lm_tensors = Vec::new();
+    let mut lm_ops = Vec::new();
+    let mut add_lm_t = |name: &str,
+                        dtype: &str,
+                        shape: Vec<i32>,
+                        role: TensorRole,
+                        st: Option<StateBufferType>,
+                        storage: TensorStorage|
+     -> usize {
+      let idx = lm_tensors.len();
+      lm_tensors.push(mk_tensor(idx, name, dtype, shape, role, st, storage, None));
+      idx
+    };
+
+    let t_emb = add_lm_t(
+      "embeddings",
+      "FLOAT32",
+      vec![1, 1, 256],
+      TensorRole::GraphInput,
+      None,
+      TensorStorage::None,
+    );
+    let t_ple_in = add_lm_t(
+      "per_layer_embeddings",
+      "FLOAT32",
+      vec![1, 1, 1, 256],
+      TensorRole::GraphInput,
+      None,
+      TensorStorage::None,
+    );
+    let t_k_in = add_lm_t(
+      "kv_cache_k_0",
+      "FLOAT32",
+      vec![1, 2, 4096, 64],
+      TensorRole::State,
+      Some(StateBufferType::GlobalKeyCache),
+      TensorStorage::None,
+    );
+    let t_v_in = add_lm_t(
+      "kv_cache_v_0",
+      "FLOAT32",
+      vec![1, 2, 64, 4096],
+      TensorRole::State,
+      Some(StateBufferType::GlobalValueCache),
+      TensorStorage::None,
+    );
+
+    let t_scale = add_lm_t(
+      "attn_scale",
+      "FLOAT32",
+      vec![],
+      TensorRole::Constant,
+      None,
+      TensorStorage::Inline {
+        buffer_index: 1,
+        size_bytes: 4,
+      },
+    );
+
+    let t_norm1 = add_lm_t(
+      "l0_norm1",
+      "FLOAT32",
+      vec![1, 1, 256],
+      TensorRole::Activation,
+      None,
+      TensorStorage::None,
+    );
+    let w_q = add_lm_t(
+      "l0_wq",
+      "FLOAT32",
+      vec![256, 256],
+      TensorRole::Constant,
+      None,
+      TensorStorage::Inline {
+        buffer_index: 2,
+        size_bytes: 256 * 256 * 4,
+      },
+    );
+    let w_k = add_lm_t(
+      "l0_wk",
+      "FLOAT32",
+      vec![128, 256],
+      TensorRole::Constant,
+      None,
+      TensorStorage::Inline {
+        buffer_index: 3,
+        size_bytes: 128 * 256 * 4,
+      },
+    );
+    let w_v = add_lm_t(
+      "l0_wv",
+      "FLOAT32",
+      vec![128, 256],
+      TensorRole::Constant,
+      None,
+      TensorStorage::Inline {
+        buffer_index: 4,
+        size_bytes: 128 * 256 * 4,
+      },
+    );
+    let w_o = add_lm_t(
+      "l0_wo",
+      "FLOAT32",
+      vec![256, 256],
+      TensorRole::Constant,
+      None,
+      TensorStorage::Inline {
+        buffer_index: 5,
+        size_bytes: 256 * 256 * 4,
+      },
+    );
+    let t_q = add_lm_t(
+      "l0_q",
+      "FLOAT32",
+      vec![1, 1, 4, 64],
+      TensorRole::Activation,
+      None,
+      TensorStorage::None,
+    );
+    let t_k = add_lm_t(
+      "l0_k",
+      "FLOAT32",
+      vec![1, 1, 2, 64],
+      TensorRole::Activation,
+      None,
+      TensorStorage::None,
+    );
+    let t_v = add_lm_t(
+      "l0_v",
+      "FLOAT32",
+      vec![1, 1, 2, 64],
+      TensorRole::Activation,
+      None,
+      TensorStorage::None,
+    );
+    let t_k_upd = add_lm_t(
+      "kv_cache_k_0_out",
+      "FLOAT32",
+      vec![1, 2, 4096, 64],
+      TensorRole::State,
+      Some(StateBufferType::GlobalKeyCache),
+      TensorStorage::None,
+    );
+    let t_v_upd = add_lm_t(
+      "kv_cache_v_0_out",
+      "FLOAT32",
+      vec![1, 2, 64, 4096],
+      TensorRole::State,
+      Some(StateBufferType::GlobalValueCache),
+      TensorStorage::None,
+    );
+    let t_q_scaled = add_lm_t(
+      "l0_q_scaled",
+      "FLOAT32",
+      vec![1, 1, 4, 64],
+      TensorRole::Activation,
+      None,
+      TensorStorage::None,
+    );
+    let t_q_reshaped = add_lm_t(
+      "l0_q_reshaped",
+      "FLOAT32",
+      vec![1, 4, 1, 64],
+      TensorRole::Activation,
+      None,
+      TensorStorage::None,
+    );
+    let t_scores = add_lm_t(
+      "l0_scores",
+      "FLOAT32",
+      vec![1, 4, 1, 4096],
+      TensorRole::Activation,
+      None,
+      TensorStorage::None,
+    );
+    let t_probs = add_lm_t(
+      "l0_probs",
+      "FLOAT32",
+      vec![1, 4, 1, 4096],
+      TensorRole::Activation,
+      None,
+      TensorStorage::None,
+    );
+    let t_ctx = add_lm_t(
+      "l0_ctx",
+      "FLOAT32",
+      vec![1, 1, 256],
+      TensorRole::Activation,
+      None,
+      TensorStorage::None,
+    );
+    let t_o = add_lm_t(
+      "l0_o",
+      "FLOAT32",
+      vec![1, 1, 256],
+      TensorRole::Activation,
+      None,
+      TensorStorage::None,
+    );
+    let t_res1 = add_lm_t(
+      "l0_res1",
+      "FLOAT32",
+      vec![1, 1, 256],
+      TensorRole::Activation,
+      None,
+      TensorStorage::None,
+    );
+
+    lm_ops.push(mk_op(
+      lm_ops.len(),
+      "STABLEHLO_COMPOSITE",
+      vec![t_emb],
+      vec![t_norm1],
+      comp("odml.rms_norm", serde_json::json!({"epsilon": 1e-5})),
+      None,
+      None,
+    ));
+    lm_ops.push(mk_op(
+      lm_ops.len(),
+      "FULLY_CONNECTED",
+      vec![t_norm1, w_q],
+      vec![t_q],
+      None,
+      None,
+      None,
+    ));
+    lm_ops.push(mk_op(
+      lm_ops.len(),
+      "FULLY_CONNECTED",
+      vec![t_norm1, w_k],
+      vec![t_k],
+      None,
+      None,
+      None,
+    ));
+    lm_ops.push(mk_op(
+      lm_ops.len(),
+      "FULLY_CONNECTED",
+      vec![t_norm1, w_v],
+      vec![t_v],
+      None,
+      None,
+      None,
+    ));
+    lm_ops.push(mk_op(
+      lm_ops.len(),
+      "STABLEHLO_COMPOSITE",
+      vec![t_k_in, t_v_in, t_k, t_v],
+      vec![t_k_upd, t_v_upd],
+      comp(
+        "odml.cache_update",
+        serde_json::json!({"cache_size": 4096, "head_size": 64, "kv_cache_batch_size": 2}),
+      ),
+      None,
+      None,
+    ));
+    // Unfused attention scaling: MUL(q, 0.08838835) -> RESHAPE -> odml.runtime_bmm!
+    lm_ops.push(mk_op(
+      lm_ops.len(),
+      "MUL",
+      vec![t_q, t_scale],
+      vec![t_q_scaled],
+      None,
+      None,
+      None,
+    ));
+    lm_ops.push(mk_op(
+      lm_ops.len(),
+      "RESHAPE",
+      vec![t_q_scaled],
+      vec![t_q_reshaped],
+      None,
+      None,
+      None,
+    ));
+    lm_ops.push(mk_op(
+      lm_ops.len(),
+      "STABLEHLO_COMPOSITE",
+      vec![t_q_reshaped, t_k_upd],
+      vec![t_scores],
+      comp(
+        "odml.runtime_bmm",
+        serde_json::json!({"is_global": true, "rhs_cache_update": true}),
+      ),
+      None,
+      None,
+    ));
+    lm_ops.push(mk_op(
+      lm_ops.len(),
+      "SOFTMAX",
+      vec![t_scores],
+      vec![t_probs],
+      None,
+      None,
+      None,
+    ));
+    lm_ops.push(mk_op(
+      lm_ops.len(),
+      "STABLEHLO_COMPOSITE",
+      vec![t_probs, t_v_upd],
+      vec![t_ctx],
+      comp("odml.runtime_bmm", serde_json::json!({"is_global": true})),
+      None,
+      None,
+    ));
+    lm_ops.push(mk_op(
+      lm_ops.len(),
+      "FULLY_CONNECTED",
+      vec![t_ctx, w_o],
+      vec![t_o],
+      None,
+      None,
+      None,
+    ));
+    lm_ops.push(mk_op(
+      lm_ops.len(),
+      "ADD",
+      vec![t_emb, t_o],
+      vec![t_res1],
+      None,
+      None,
+      None,
+    ));
+
+    // Unfused GELU(exact) FFN residual segment.
+    let t_norm2 = add_lm_t(
+      "l0_norm2",
+      "FLOAT32",
+      vec![1, 1, 256],
+      TensorRole::Activation,
+      None,
+      TensorStorage::None,
+    );
+    let w_up = add_lm_t(
+      "l0_up",
+      "FLOAT32",
+      vec![1024, 256],
+      TensorRole::Constant,
+      None,
+      TensorStorage::Inline {
+        buffer_index: 6,
+        size_bytes: 1024 * 256 * 4,
+      },
+    );
+    let w_down = add_lm_t(
+      "l0_down",
+      "FLOAT32",
+      vec![256, 1024],
+      TensorRole::Constant,
+      None,
+      TensorStorage::Inline {
+        buffer_index: 7,
+        size_bytes: 256 * 1024 * 4,
+      },
+    );
+    let t_up = add_lm_t(
+      "l0_up_out",
+      "FLOAT32",
+      vec![1, 1, 1024],
+      TensorRole::Activation,
+      None,
+      TensorStorage::None,
+    );
+    let t_gelu = add_lm_t(
+      "l0_gelu_out",
+      "FLOAT32",
+      vec![1, 1, 1024],
+      TensorRole::Activation,
+      None,
+      TensorStorage::None,
+    );
+    let t_down = add_lm_t(
+      "l0_down_out",
+      "FLOAT32",
+      vec![1, 1, 256],
+      TensorRole::Activation,
+      None,
+      TensorStorage::None,
+    );
+    let t_res2 = add_lm_t(
+      "l0_res2",
+      "FLOAT32",
+      vec![1, 1, 256],
+      TensorRole::GraphOutput,
+      None,
+      TensorStorage::None,
+    );
+
+    lm_ops.push(mk_op(
+      lm_ops.len(),
+      "STABLEHLO_COMPOSITE",
+      vec![t_res1],
+      vec![t_norm2],
+      comp("odml.rms_norm", serde_json::json!({"epsilon": 1e-5})),
+      None,
+      None,
+    ));
+    lm_ops.push(mk_op(
+      lm_ops.len(),
+      "FULLY_CONNECTED",
+      vec![t_norm2, w_up],
+      vec![t_up],
+      None,
+      None,
+      None,
+    ));
+    let mut ffn_gelu = mk_op(
+      lm_ops.len(),
+      "GELU",
+      vec![t_up],
+      vec![t_gelu],
+      None,
+      None,
+      None,
+    );
+    ffn_gelu.builtin_options_type = Some("GeluOptions".to_owned());
+    ffn_gelu.builtin_options = Some(serde_json::json!({"approximate": false}));
+    lm_ops.push(ffn_gelu);
+    lm_ops.push(mk_op(
+      lm_ops.len(),
+      "FULLY_CONNECTED",
+      vec![t_gelu, w_down],
+      vec![t_down],
+      None,
+      None,
+      None,
+    ));
+    lm_ops.push(mk_op(
+      lm_ops.len(),
+      "ADD",
+      vec![t_res1, t_down],
+      vec![t_res2],
+      None,
+      None,
+      None,
+    ));
+
+    lm_tensors[t_scale].inline_value = Some(SmallConstantValue::Float32(vec![0.088_388_35]));
+    wire_producers_and_consumers(&mut lm_tensors, &lm_ops);
+    let lm_model = ModelDag {
+      section_index: Some(3),
+      model_type: Some("tf_lite_prefill_decode".to_owned()),
+      backend_constraint: None,
+      tflite_version: 3,
+      description: None,
+      metadata: Vec::new(),
+      signatures: vec![SignatureInfo {
+        signature_key: "decode".to_owned(),
+        subgraph_index: 0,
+        inputs: vec![
+          SignaturePort {
+            name: "embeddings".to_owned(),
+            tensor_index: t_emb,
+          },
+          SignaturePort {
+            name: "per_layer_embeddings".to_owned(),
+            tensor_index: t_ple_in,
+          },
+          SignaturePort {
+            name: "kv_cache_k_0".to_owned(),
+            tensor_index: t_k_in,
+          },
+          SignaturePort {
+            name: "kv_cache_v_0".to_owned(),
+            tensor_index: t_v_in,
+          },
+        ],
+        outputs: vec![SignaturePort {
+          name: "hidden".to_owned(),
+          tensor_index: t_res2,
+        }],
+      }],
+      external_buffer_groups: Vec::new(),
+      operator_histogram: BTreeMap::new(),
+      weight_summary: WeightSummary::default(),
+      state_feedback_edges: Vec::new(),
+      subgraph_call_edges: Vec::new(),
+      subgraphs: vec![SubgraphDag {
+        index: 0,
+        name: Some("decode".to_owned()),
+        signature_keys: vec!["decode".to_owned()],
+        inputs: vec![t_emb, t_ple_in, t_k_in, t_v_in],
+        outputs: vec![t_res2],
+        tensors: lm_tensors,
+        operators: lm_ops,
+        edges: Vec::new(),
+      }],
+    };
+
+    // 2) External Embedder (`tf_lite_embedder`).
+    let emb_model = ModelDag {
+      section_index: Some(4),
+      model_type: Some("tf_lite_embedder".to_owned()),
+      backend_constraint: None,
+      tflite_version: 3,
+      description: None,
+      metadata: Vec::new(),
+      signatures: vec![SignatureInfo {
+        signature_key: "embedder".to_owned(),
+        subgraph_index: 0,
+        inputs: vec![SignaturePort {
+          name: "token_ids".to_owned(),
+          tensor_index: 0,
+        }],
+        outputs: vec![SignaturePort {
+          name: "embeddings".to_owned(),
+          tensor_index: 1,
+        }],
+      }],
+      external_buffer_groups: Vec::new(),
+      operator_histogram: BTreeMap::new(),
+      weight_summary: WeightSummary::default(),
+      state_feedback_edges: Vec::new(),
+      subgraph_call_edges: Vec::new(),
+      subgraphs: vec![SubgraphDag {
+        index: 0,
+        name: Some("embedder".to_owned()),
+        signature_keys: vec!["embedder".to_owned()],
+        inputs: vec![0],
+        outputs: vec![1],
+        tensors: vec![
+          mk_tensor(
+            0,
+            "token_ids",
+            "INT32",
+            vec![1, 1],
+            TensorRole::GraphInput,
+            None,
+            TensorStorage::None,
+            None,
+          ),
+          mk_tensor(
+            1,
+            "embeddings",
+            "FLOAT32",
+            vec![1, 1, 256],
+            TensorRole::GraphOutput,
+            None,
+            TensorStorage::None,
+            None,
+          ),
+        ],
+        operators: Vec::new(),
+        edges: Vec::new(),
+      }],
+    };
+
+    // 3) Per-Layer Embedder (`tf_lite_per_layer_embedder`) with 3-gram window + 2 lookup ops.
+    let ple_tensors = vec![
+      mk_tensor(
+        0,
+        "ngram_ids",
+        "INT32",
+        vec![1, 1, 3],
+        TensorRole::GraphInput,
+        None,
+        TensorStorage::None,
+        None,
+      ),
+      mk_tensor(
+        1,
+        "ple_tbl0",
+        "INT8",
+        vec![1024, 256],
+        TensorRole::Constant,
+        None,
+        TensorStorage::Inline {
+          buffer_index: 1,
+          size_bytes: 1024 * 256,
+        },
+        None,
+      ),
+      mk_tensor(
+        2,
+        "ple_tbl1",
+        "INT8",
+        vec![1024, 256],
+        TensorRole::Constant,
+        None,
+        TensorStorage::Inline {
+          buffer_index: 2,
+          size_bytes: 1024 * 256,
+        },
+        None,
+      ),
+      mk_tensor(
+        3,
+        "ple_out0",
+        "FLOAT32",
+        vec![1, 1, 1, 256],
+        TensorRole::Activation,
+        None,
+        TensorStorage::None,
+        None,
+      ),
+      mk_tensor(
+        4,
+        "embeddings",
+        "FLOAT32",
+        vec![1, 1, 1, 256],
+        TensorRole::GraphOutput,
+        None,
+        TensorStorage::None,
+        None,
+      ),
+    ];
+    let ple_ops = vec![
+      mk_op(0, "EMBEDDING_LOOKUP", vec![0, 1], vec![3], None, None, None),
+      mk_op(1, "GATHER", vec![2, 0], vec![4], None, None, None),
+    ];
+    let ple_model = ModelDag {
+      section_index: Some(5),
+      model_type: Some("tf_lite_per_layer_embedder".to_owned()),
+      backend_constraint: None,
+      tflite_version: 3,
+      description: None,
+      metadata: Vec::new(),
+      signatures: vec![SignatureInfo {
+        signature_key: "per_layer_embedder".to_owned(),
+        subgraph_index: 0,
+        inputs: vec![SignaturePort {
+          name: "ngram_ids".to_owned(),
+          tensor_index: 0,
+        }],
+        outputs: vec![SignaturePort {
+          name: "embeddings".to_owned(),
+          tensor_index: 4,
+        }],
+      }],
+      external_buffer_groups: Vec::new(),
+      operator_histogram: BTreeMap::new(),
+      weight_summary: WeightSummary::default(),
+      state_feedback_edges: Vec::new(),
+      subgraph_call_edges: Vec::new(),
+      subgraphs: vec![SubgraphDag {
+        index: 0,
+        name: Some("per_layer_embedder".to_owned()),
+        signature_keys: vec!["per_layer_embedder".to_owned()],
+        inputs: vec![0],
+        outputs: vec![4],
+        tensors: ple_tensors,
+        operators: ple_ops,
+        edges: Vec::new(),
+      }],
+    };
+
+    // 4) Vision Encoder (`tf_lite_vision_encoder`) + 5) Vision Adapter (`tf_lite_vision_adapter`).
+    let vit_model = build_synthetic_vit_model(Some(6), true);
+    let adapter_model = ModelDag {
+      section_index: Some(7),
+      model_type: Some("tf_lite_vision_adapter".to_owned()),
+      backend_constraint: None,
+      tflite_version: 3,
+      description: None,
+      metadata: Vec::new(),
+      signatures: vec![SignatureInfo {
+        signature_key: "vision_adapter".to_owned(),
+        subgraph_index: 0,
+        inputs: vec![SignaturePort {
+          name: "soft_tokens".to_owned(),
+          tensor_index: 0,
+        }],
+        outputs: vec![SignaturePort {
+          name: "mm_embedding".to_owned(),
+          tensor_index: 1,
+        }],
+      }],
+      external_buffer_groups: Vec::new(),
+      operator_histogram: BTreeMap::new(),
+      weight_summary: WeightSummary::default(),
+      state_feedback_edges: Vec::new(),
+      subgraph_call_edges: Vec::new(),
+      subgraphs: vec![SubgraphDag {
+        index: 0,
+        name: Some("vision_adapter".to_owned()),
+        signature_keys: vec!["vision_adapter".to_owned()],
+        inputs: vec![0],
+        outputs: vec![1],
+        tensors: vec![
+          mk_tensor(
+            0,
+            "soft_tokens",
+            "FLOAT32",
+            vec![1, 16, 256],
+            TensorRole::GraphInput,
+            None,
+            TensorStorage::None,
+            None,
+          ),
+          mk_tensor(
+            1,
+            "mm_embedding",
+            "FLOAT32",
+            vec![1, 16, 256],
+            TensorRole::GraphOutput,
+            None,
+            TensorStorage::None,
+            None,
+          ),
+        ],
+        operators: Vec::new(),
+        edges: Vec::new(),
+      }],
+    };
+
+    let dag = ContainerDag {
+      format_version: FormatVersion {
+        major: 1,
+        minor: 9,
+        patch: 0,
+      },
+      file_size: 100_000,
+      header_end_offset: 512,
+      system_metadata: BTreeMap::new(),
+      sections: Vec::new(),
+      weight_sections: Vec::new(),
+      llm_metadata: None,
+      executor_metadata: None,
+      tokenizer: None,
+      sha256_checks: None,
+      models: vec![lm_model, emb_model, ple_model, vit_model, adapter_model],
+    };
+
+    let report = analyze_architecture(&dag);
+
+    // Verify 4 cross-component pipeline edges inferred accurately.
+    assert_eq!(report.pipeline.edges.len(), 4);
+    let edge_pairs: Vec<(&str, &str)> = report
+      .pipeline
+      .edges
+      .iter()
+      .map(|e| (e.from_port.as_str(), e.to_port.as_str()))
+      .collect();
+    assert!(edge_pairs.contains(&("embeddings", "embeddings")));
+    assert!(edge_pairs.contains(&("embeddings", "per_layer_embeddings")));
+    assert!(edge_pairs.contains(&("features", "soft_tokens")));
+    assert!(edge_pairs.contains(&("mm_embedding", "embeddings")));
+
+    // Verify unfused `odml.runtime_bmm` + 1-hop RESHAPE attention_scale + GELU(exact) FFN.
+    let lm = report.language_model.expect("language model");
+    assert_eq!(lm.dimensions.num_layers, 1);
+    let scale = lm.layers[0]
+      .mixer
+      .attention_scale
+      .expect("1-hop RESHAPE attention_scale into odml.runtime_bmm");
+    assert!((scale - 0.088_388_35).abs() < 1e-6);
+    assert_eq!(
+      lm.layers[0].ffn.as_ref().and_then(|f| f.gelu_approximate),
+      Some(false)
+    );
+
+    // Verify Per-Layer Embedder recovery.
+    let ple = report.per_layer_embedder.expect("per_layer_embedder");
+    assert_eq!(ple.section_index, Some(5));
+    assert_eq!(ple.ngram_window, Some(3));
+    assert_eq!(ple.num_lookup_tables, 2);
+    assert_eq!(ple.output_shape, Some(vec![1, 1, 1, 256]));
+
+    // Verify Vision Encoder recovery with adapter linkage.
+    let vis = report.vision_encoder.expect("vision_encoder");
+    assert_eq!(vis.section_index, Some(6));
+    assert_eq!(vis.num_layers, 2);
+    assert_eq!(vis.hidden_size, Some(256));
+    assert_eq!(vis.num_heads, Some(4));
+    assert_eq!(vis.head_dim, Some(64));
+    assert_eq!(vis.mlp_dim, Some(1024));
+    assert_eq!(vis.mlp_activation.as_deref(), Some("gelu(approx)"));
+    assert_eq!(vis.norm_kind, Some(NormKind::LayerNorm));
+    assert!(vis.has_2d_rope);
+    assert_eq!(vis.patch_count, Some(16));
+    assert_eq!(vis.input_shapes.len(), 3);
+    assert_eq!(vis.adapter_section_index, Some(7));
+    assert_eq!(vis.adapter_output_shape, Some(vec![1, 16, 256]));
+
+    // Verify standalone Vision Encoder fallback with exact GELU.
+    let standalone_vit = build_synthetic_vit_model(None, false);
+    let standalone_report = analyze_standalone_model(&standalone_vit);
+    let s_vis = standalone_report
+      .vision_encoder
+      .expect("standalone vision encoder");
+    assert_eq!(s_vis.num_layers, 2);
+    assert_eq!(s_vis.mlp_activation.as_deref(), Some("gelu(exact)"));
   }
 }
