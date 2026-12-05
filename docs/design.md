@@ -88,7 +88,32 @@ scripts/
 
 ---
 
-## 4. Verification & Testing Strategy
+## 4. v0.2 Architecture Recovery & Config Reconciliation
+
+v0.2 adds a **Layer-4 semantic architecture recovery layer** on top of the lossless 3-layer `ContainerDag`, designed for model visualizers and forensic architecture analysis without hardcoding model-family lookup tables.
+
+### 4.1 Design Principles
+- **Evidence-first**: Every recovered field (layer count, mixer type, head counts, MoE routing, residual streams, quantization) is derived directly from binary tensors, operators, FlexBuffers attributes, and `ExecutorMetadataProto` / `LlmMetadataProto`. Unknown sub-blocks are reported explicitly as `Unknown` with their raw op list.
+- **Binary truth vs. upstream config truth**: Optional `--config <config.json | repo_dir>` reconciliation never silently overwrites binary facts. Every compared field is classified as `Match`, `Divergence`, `ConfigOnly`, or `BinaryOnly`.
+- **Click-to-zoom linkage**: Every recovered layer and sub-block records its exact `[start_op, end_op)` range in the canonical subgraph so visualizers can jump seamlessly from Level 1 (System Pipeline) -> Level 2 (Architecture Blocks) -> Level 3 (TFLite Primitive Ops).
+
+### 4.2 New Modules
+- `src/proto.rs` (extended): Decode multimodal preprocessor fields (`vision` resize/patchify/normalization, `audio` sample rate/Mel bins) from `GenericModel`, `Gemma3`, `Gemma3N`, `Gemma4`, `FastVlm`, and `Lfm2`.
+- `src/arch.rs`:
+  - `analyze_architecture(dag: &ContainerDag) -> ArchitectureReport`
+  - **System Pipeline**: Maps all container `TFLiteModel` sections (`prefill_decode`, `embedder`, `per_layer_embedder`, `vision_encoder`, `vision_adapter`, `audio_*`, `mtp_drafter`) and infers inter-component tensor edges.
+  - **Residual Spine Segmentation**: Walks the residual `ADD` backbone across standard single-stream `[1, 1, D]`, multi-stream hyper-connections `[1, S, D]` (e.g. Qwen4 4-stream `[1, 4, 2048]`), 1-hop reshape residual injections (e.g. Qwen4 PLE), and 2D ViT spines `[N, D]`.
+  - **Block Classification**: Recognizes `FullAttention` / `SlidingWindowAttention` (incl. `TYPE_LOCAL_*`, `is_ring_buffer`, Gemma 3n/4 KV-shared layers, 4-Norm Pre+Post, QK-Norm, output gating), `SparseAttention` (Qwen4 QSA + indexer), `GatedDeltaNet` (short conv + `gated_delta_update`), `DenseMlp` (`SwiGLU`/`GeGLU`/`GELU`, fused & unfused), `MoE` (`CUSTOM:moe` + gated shared expert), `PleInjection`, and `NpuDispatchOpaque` (`CUSTOM:DISPATCH_OP`).
+  - **Quantization & Parameter Accounting**: Deduplicated unique weight breakdown by `(dtype, quantization_scheme)` with exact bytes and estimated logical parameter counts.
+- `src/hf_config.rs`:
+  - Offline parser for HuggingFace `config.json` (flat and nested `text_config`/`vision_config`/`audio_config`) and field-by-field tri-state reconciliation against `ArchitectureReport`.
+- `src/export.rs`, `src/lib.rs`, `src/main.rs`:
+  - `parse-litertlm arch <FILE> [--config <PATH>] [--json] [--compact] [--all-layers]`
+  - `parse-litertlm dot <FILE> [--level op|arch] [--layer <N>]`
+
+---
+
+## 5. Verification & Testing Strategy
 
 - **Unit & Integration Tests (synthetic binary fixtures)**:
   - Programmatically construct genuine FlatBuffers binary `.litertlm` files using `flatbuffers::FlatBufferBuilder` and `flexbuffers::Builder`, covering:
