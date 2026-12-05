@@ -1835,6 +1835,13 @@ fn format_multimodal_block(
     if let Some(pk) = v.pooling_kernel_size {
       parts.push(format!("pool={pk}"));
     }
+    if let Some(tp) = v.temporal_patch_size {
+      if tp > 1 {
+        parts.push(format!("temporal_patch={tp} (video)"));
+      } else {
+        parts.push(format!("temporal_patch={tp}"));
+      }
+    }
     if let Some(mp) = v.merge_patches {
       parts.push(format!("merge_patches={mp}"));
     }

@@ -94,6 +94,7 @@ pub struct HfVisionConfig {
   pub intermediate_size: Option<usize>,
   pub patch_size: Option<usize>,
   pub spatial_merge_size: Option<usize>,
+  pub temporal_patch_size: Option<usize>,
   pub out_hidden_size: Option<usize>,
 }
 
@@ -218,6 +219,7 @@ pub fn parse_hf_config_str(raw: &str, source_path: PathBuf) -> Result<HfModelCon
       intermediate_size: json_usize(v.get("intermediate_size")),
       patch_size: json_usize(v.get("patch_size")),
       spatial_merge_size: json_usize(v.get("spatial_merge_size")),
+      temporal_patch_size: json_usize(v.get("temporal_patch_size")),
       out_hidden_size: json_usize(v.get("out_hidden_size"))
         .or_else(|| json_usize(v.get("projection_dim"))),
     });
@@ -331,24 +333,44 @@ pub fn reconcile_config(report: &ArchitectureReport, cfg: &HfModelConfig) -> Con
       vis_cfg.intermediate_size,
       None,
     );
-    if let Some(ps) = vis_cfg.patch_size {
-      items.push(ReconciliationItem {
-        field: "vision.patch_size".to_owned(),
-        status: ReconciliationStatus::ConfigOnly,
-        binary_value: None,
-        config_value: Some(ps.to_string()),
-        note: None,
-      });
-    }
-    if let Some(sms) = vis_cfg.spatial_merge_size {
-      items.push(ReconciliationItem {
-        field: "vision.spatial_merge_size".to_owned(),
-        status: ReconciliationStatus::ConfigOnly,
-        binary_value: None,
-        config_value: Some(sms.to_string()),
-        note: None,
-      });
-    }
+    let vis_pre = report
+      .llm_metadata
+      .as_ref()
+      .and_then(|m| m.multimodal.as_ref())
+      .and_then(|mm| mm.vision.as_ref());
+    let bin_patch_size = vis_pre.and_then(|vp| match (vp.patch_width, vp.patch_height) {
+      (Some(w), Some(h)) if w == h => usize::try_from(w).ok(),
+      (Some(w), None) => usize::try_from(w).ok(),
+      (None, Some(h)) => usize::try_from(h).ok(),
+      _ => None,
+    });
+    compare_opt_usize(
+      &mut items,
+      "vision.patch_size",
+      bin_patch_size,
+      vis_cfg.patch_size,
+      None,
+    );
+    let bin_merge = vis_pre
+      .and_then(|vp| vp.pooling_kernel_size)
+      .and_then(|v| usize::try_from(v).ok());
+    compare_opt_usize(
+      &mut items,
+      "vision.spatial_merge_size",
+      bin_merge,
+      vis_cfg.spatial_merge_size,
+      None,
+    );
+    let bin_temporal = vis_pre
+      .and_then(|vp| vp.temporal_patch_size)
+      .and_then(|v| usize::try_from(v).ok());
+    compare_opt_usize(
+      &mut items,
+      "vision.temporal_patch_size",
+      bin_temporal,
+      vis_cfg.temporal_patch_size,
+      None,
+    );
     if let Some(out_h) = vis_cfg.out_hidden_size {
       let bin_out = vis_bin
         .adapter_output_shape

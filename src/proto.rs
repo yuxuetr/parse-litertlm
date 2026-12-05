@@ -229,7 +229,7 @@ impl LegacyToolCallInfo {
   }
 }
 
-/// Vision preprocessor parameters extracted from `LlmModelType` (Gemma 3/3n/4, LFM2, FastVLM, GenericModel).
+/// Vision preprocessor parameters extracted from `LlmModelType` (Gemma 3/3n/4, Qwen4, LFM2, FastVLM, GenericModel).
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct VisionPreprocessorInfo {
   #[serde(skip_serializing_if = "Option::is_none")]
@@ -244,6 +244,8 @@ pub struct VisionPreprocessorInfo {
   pub max_num_patches: Option<i32>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub pooling_kernel_size: Option<i32>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub temporal_patch_size: Option<i32>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub merge_patches: Option<bool>,
   #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -274,6 +276,7 @@ impl VisionPreprocessorInfo {
       && self.patch_height.is_none()
       && self.max_num_patches.is_none()
       && self.pooling_kernel_size.is_none()
+      && self.temporal_patch_size.is_none()
       && self.merge_patches.is_none()
       && self.normalization_mean.is_empty()
       && self.normalization_std.is_empty()
@@ -493,11 +496,18 @@ pub fn decode_llm_metadata(
     message: err.to_string(),
   })?;
 
-  let (model_type, multimodal, legacy_tool_call) =
+  let has_llm_model_type_msg = raw.llm_model_type.is_some();
+  let (mut model_type, multimodal, legacy_tool_call) =
     match raw.llm_model_type.and_then(|mt| mt.model_type) {
       Some(variant) => decode_model_type_variant(variant),
       None => (None, None, None),
     };
+  if model_type.is_none()
+    && has_llm_model_type_msg
+    && let Some(tag) = find_unknown_model_type_tag(bytes)
+  {
+    model_type = Some(format!("unknown(tag={tag})"));
+  }
 
   let start_token = raw.start_token.and_then(convert_token_union);
   let stop_tokens = raw
@@ -849,6 +859,105 @@ fn decode_model_type_variant(
       (Some("minicpm5".to_owned()), None, legacy_tc)
     }
     wire::llm_model_type::ModelType::Minicpmv4(_) => (Some("minicpmv4".to_owned()), None, None),
+    wire::llm_model_type::ModelType::Qwen4(q) => {
+      let vision = VisionPreprocessorInfo {
+        patch_width: nonzero_i32(q.patch_width),
+        patch_height: nonzero_i32(q.patch_height),
+        max_num_patches: nonzero_i32(q.max_num_patches),
+        pooling_kernel_size: nonzero_i32(q.pooling_kernel_size),
+        temporal_patch_size: nonzero_i32(q.temporal_patch_size),
+        start_of_image_token: q.start_of_image_token.and_then(convert_token_union),
+        end_of_image_token: q.end_of_image_token.and_then(convert_token_union),
+        ..VisionPreprocessorInfo::default()
+      };
+      (
+        Some("qwen4".to_owned()),
+        pack_multimodal(None, Some(vision), None),
+        None,
+      )
+    }
+  }
+}
+
+/// Inspects raw `LlmMetadata` protobuf bytes for an unrecognized `LlmModelType` oneof tag
+/// inside field 6 so future upstream variants surface as `unknown(tag=N)` instead of `None`.
+fn find_unknown_model_type_tag(bytes: &[u8]) -> Option<u32> {
+  const LLM_MODEL_TYPE_FIELD_TAG: u32 = 6;
+  let mut pos = 0usize;
+  while pos < bytes.len() {
+    let key = read_proto_varint(bytes, &mut pos)?;
+    let field_num = u32::try_from(key >> 3).ok()?;
+    let wire_type = key & 0x7;
+    if field_num == LLM_MODEL_TYPE_FIELD_TAG && wire_type == 2 {
+      let len = usize::try_from(read_proto_varint(bytes, &mut pos)?).ok()?;
+      let end = pos.checked_add(len)?;
+      let sub = bytes.get(pos..end)?;
+      let mut sub_pos = 0usize;
+      if sub_pos < sub.len() {
+        let sub_key = read_proto_varint(sub, &mut sub_pos)?;
+        let inner_tag = u32::try_from(sub_key >> 3).ok()?;
+        if inner_tag > 0 {
+          return Some(inner_tag);
+        }
+      }
+      pos = end;
+    } else {
+      skip_proto_field(bytes, &mut pos, wire_type)?;
+    }
+  }
+  None
+}
+
+fn read_proto_varint(bytes: &[u8], pos: &mut usize) -> Option<u64> {
+  let mut val = 0u64;
+  let mut shift = 0u32;
+  while *pos < bytes.len() && shift < 64 {
+    let b = bytes[*pos];
+    *pos += 1;
+    val |= u64::from(b & 0x7F) << shift;
+    if (b & 0x80) == 0 {
+      return Some(val);
+    }
+    shift += 7;
+  }
+  None
+}
+
+fn skip_proto_field(bytes: &[u8], pos: &mut usize, wire_type: u64) -> Option<()> {
+  match wire_type {
+    0 => {
+      read_proto_varint(bytes, pos)?;
+      Some(())
+    }
+    1 => {
+      let next = pos.checked_add(8)?;
+      if next <= bytes.len() {
+        *pos = next;
+        Some(())
+      } else {
+        None
+      }
+    }
+    2 => {
+      let len = usize::try_from(read_proto_varint(bytes, pos)?).ok()?;
+      let next = pos.checked_add(len)?;
+      if next <= bytes.len() {
+        *pos = next;
+        Some(())
+      } else {
+        None
+      }
+    }
+    5 => {
+      let next = pos.checked_add(4)?;
+      if next <= bytes.len() {
+        *pos = next;
+        Some(())
+      } else {
+        None
+      }
+    }
+    _ => None,
   }
 }
 
@@ -1286,9 +1395,27 @@ mod wire {
   #[derive(Clone, PartialEq, Message)]
   pub struct EmptyMarker {}
 
+  #[derive(Clone, PartialEq, Message)]
+  pub struct Qwen4 {
+    #[prost(message, optional, tag = "1")]
+    pub start_of_image_token: Option<TokenUnion>,
+    #[prost(message, optional, tag = "2")]
+    pub end_of_image_token: Option<TokenUnion>,
+    #[prost(int32, tag = "3")]
+    pub patch_width: i32,
+    #[prost(int32, tag = "4")]
+    pub patch_height: i32,
+    #[prost(int32, tag = "5")]
+    pub max_num_patches: i32,
+    #[prost(int32, tag = "6")]
+    pub pooling_kernel_size: i32,
+    #[prost(int32, tag = "7")]
+    pub temporal_patch_size: i32,
+  }
+
   pub mod llm_model_type {
     use super::{
-      EmptyMarker, FastVlm, FunctionGemma, Gemma3, Gemma3N, Gemma4, GenericModel, Lfm2,
+      EmptyMarker, FastVlm, FunctionGemma, Gemma3, Gemma3N, Gemma4, GenericModel, Lfm2, Qwen4,
       QwenToolOptions,
     };
     use prost::Oneof;
@@ -1317,6 +1444,8 @@ mod wire {
       Minicpm5(QwenToolOptions),
       #[prost(message, tag = "13")]
       Minicpmv4(EmptyMarker),
+      #[prost(message, tag = "14")]
+      Qwen4(Qwen4),
     }
   }
 
@@ -1324,7 +1453,7 @@ mod wire {
   pub struct LlmModelType {
     #[prost(
       oneof = "llm_model_type::ModelType",
-      tags = "1, 2, 3, 4, 5, 7, 8, 9, 11, 12, 13"
+      tags = "1, 2, 3, 4, 5, 7, 8, 9, 11, 12, 13, 14"
     )]
     pub model_type: Option<llm_model_type::ModelType>,
   }
@@ -1679,5 +1808,78 @@ mod tests {
     );
     assert_eq!(ga.audio_token_regex.as_deref(), Some("<audio>"));
     assert_eq!(ga.add_audio_end, Some(true));
+  }
+
+  #[test]
+  fn decodes_qwen4_model_type_and_falls_back_on_unknown_oneof_tag() {
+    // Exact wire bytes observed in Qwen4-35B-A3B LlmMetadataProto field 6 (tag 14).
+    let raw_qwen4_wire: &[u8] = &[
+      0x32, 0x0d, // LlmMetadata field 6 (llm_model_type), len 13
+      0x72, 0x0b, // LlmModelType field 14 (qwen4), len 11
+      0x18, 0x10, // field 3: patch_width = 16
+      0x20, 0x10, // field 4: patch_height = 16
+      0x28, 0x80, 0x12, // field 5: max_num_patches = 2304
+      0x30, 0x02, // field 6: pooling_kernel_size = 2
+      0x38, 0x02, // field 7: temporal_patch_size = 2
+    ];
+    let decoded = decode_llm_metadata(0, raw_qwen4_wire).expect("decode raw qwen4");
+    assert_eq!(decoded.model_type.as_deref(), Some("qwen4"));
+    let vis = decoded
+      .multimodal
+      .and_then(|mm| mm.vision)
+      .expect("qwen4 vision preprocessor");
+    assert_eq!(vis.patch_width, Some(16));
+    assert_eq!(vis.patch_height, Some(16));
+    assert_eq!(vis.max_num_patches, Some(2304));
+    assert_eq!(vis.pooling_kernel_size, Some(2));
+    assert_eq!(vis.temporal_patch_size, Some(2));
+
+    // Roundtrip with start/end_of_image_token populated.
+    let qwen4_full = wire::LlmMetadata {
+      llm_model_type: Some(wire::LlmModelType {
+        model_type: Some(wire::llm_model_type::ModelType::Qwen4(wire::Qwen4 {
+          start_of_image_token: Some(wire::TokenUnion {
+            token_union: Some(wire::token_union::TokenUnion::TokenIds(wire::TokenIds {
+              ids: vec![248_053],
+            })),
+          }),
+          end_of_image_token: Some(wire::TokenUnion {
+            token_union: Some(wire::token_union::TokenUnion::TokenIds(wire::TokenIds {
+              ids: vec![248_054],
+            })),
+          }),
+          patch_width: 16,
+          patch_height: 16,
+          max_num_patches: 2304,
+          pooling_kernel_size: 2,
+          temporal_patch_size: 2,
+        })),
+      }),
+      ..Default::default()
+    };
+    let roundtrip = decode_llm_metadata(0, &qwen4_full.encode_to_vec()).expect("qwen4 roundtrip");
+    let rt_vis = roundtrip
+      .multimodal
+      .and_then(|mm| mm.vision)
+      .expect("rt vision");
+    assert_eq!(
+      rt_vis.start_of_image_token,
+      Some(TokenSpec::Ids(vec![248_053]))
+    );
+    assert_eq!(
+      rt_vis.end_of_image_token,
+      Some(TokenSpec::Ids(vec![248_054]))
+    );
+    assert_eq!(rt_vis.temporal_patch_size, Some(2));
+
+    // Unknown oneof tag 99 inside field 6: key = (99 << 3) | 2 = 794 = [0x9a, 0x06], empty submsg [0x00].
+    let raw_unknown_tag: &[u8] = &[0x32, 0x03, 0x9a, 0x06, 0x00];
+    let unknown = decode_llm_metadata(0, raw_unknown_tag).expect("decode unknown tag");
+    assert_eq!(unknown.model_type.as_deref(), Some("unknown(tag=99)"));
+
+    // Empty field 6 submessage stays None (no fake unknown tag).
+    let raw_empty_mt: &[u8] = &[0x32, 0x00];
+    let empty = decode_llm_metadata(0, raw_empty_mt).expect("decode empty model_type");
+    assert_eq!(empty.model_type, None);
   }
 }
