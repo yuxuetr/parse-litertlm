@@ -2,8 +2,12 @@
 name = "parse-litertlm"
 version = "0.1.0"
 edition = "2024"
-description = "Pure-Rust zero-copy parser and hierarchical DAG extractor for .litertlm model files"
+description = "Zero-copy pure-Rust parser, hierarchical DAG extractor, neural architecture recoverer, and quantization auditor for .litertlm and .tflite models"
 license = "Apache-2.0"
+readme = "README.md"
+repository = "https://github.com/yuxuetr/parse-litertlm"
+keywords = ["litert", "tflite", "llm", "flatbuffers", "quantization"]
+categories = ["command-line-utilities", "parser-implementations", "science"]
 
 [dependencies]
 clap = { version = "4.5", features = ["derive"] }

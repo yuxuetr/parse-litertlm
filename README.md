@@ -1,102 +1,217 @@
 # `parse-litertlm`
 
-Pure-Rust, zero-copy binary parser and **3-layer hierarchical DAG extractor** for `.litertlm` model containers (and standalone `.tflite` files) — with zero Python and zero C++ runtime dependencies.
+[![CI](https://github.com/yuxuetr/parse-litertlm/actions/workflows/build.yml/badge.svg)](https://github.com/yuxuetr/parse-litertlm/actions/workflows/build.yml)
+[![Rust](https://img.shields.io/badge/rust-edition%202024-orange.svg)](https://www.rust-lang.org/)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-Designed to inspect modern LiteRT-LM bundles including multi-section multimodal models (Gemma 3n / Gemma 4) and 35B+ hybrid linear-attention + MoE models (Qwen3.5 / Qwen4-35B-A3B) via read-only `mmap` without paging multi-GB `TFLiteWeights` sections into memory.
+**English** | [简体中文](README_CN.md)
 
-## Features
+**Pure-Rust, zero-copy binary parser, 3-layer hierarchical DAG extractor, neural architecture recoverer, and quantization auditor for `.litertlm` (LiteRT-LM) containers and standalone `.tflite` models** — with zero Python and zero C++ runtime dependencies.
 
-- **Exact `.litertlm` container & metadata parser** (`src/container.rs`, `src/proto.rs`):
-  - Validates the 32-byte prefix (`LITERTLM` magic, SemVer `major.minor.patch`, 4-byte padding, `header_end_offset`), FlatBuffers `LiteRTLMMetaData`, all `AnySectionDataType` variants (including `TFLiteWeights` and forward-compatible `Unknown(u8)`), typed `VData` key-value attributes, and optional SHA-256 verification.
-  - Pure-Rust protobuf decoding (via `prost`, no `protoc` required) for `LlmMetadataProto` (model type, complete `LlmModelType` multimodal vision/audio preprocessors & legacy tool-call configs, context length, stop/start/pad/suppress tokens, sampler params, thinking channels, role-based `prompt_templates`, Jinja chat template) and `ExecutorMetadataProto` (authoritative `state_buffers` including KV Cache and `TYPE_LINEAR_ATTENTION` states, attention mask settings, and NPU flags).
-  - Pure-Rust bundled tokenizer decoding (`src/tokenizer.rs`) for both `HF_Tokenizer_Zlib` (`flate2` `rust_backend` with 8-byte uncompressed length header + BPE/WordPiece/Unigram vocab & pipeline summary) and `SP_Tokenizer` (SentencePiece `ModelProto` via `prost`), resolving numeric stop/start/pad/multimodal token IDs directly to readable token text.
-- **Complete 3-layer hierarchical DAG IR** (`src/dag.rs`, `src/tflite.rs`):
-  - **Container layer**: sections directory, `TFLiteModel` sections, `TFLiteWeights` references, decoded `LlmMetadata`, `ExecutorMetadata`, and `TokenizerInfo`.
-  - **Model layer**: `Model.metadata` entries (auto-decoded UTF-8 text / FlexBuffers / hex preview), `SignatureDef` ports, authoritative cross-step `state_feedback_edges` (`prefill` -> `decode` -> next `decode`), `ExternalBufferGroup`s, operator histogram, physically deduplicated weight breakdown (inline vs v3c appended `Buffer.offset`/`size` vs v3d `ExternalBuffer`), and explicit cross-subgraph call graph (`STABLEHLO_COMPOSITE`, `CALL`, `CALL_ONCE`, `IF`, `WHILE` / `STABLEHLO_WHILE`, `STABLEHLO_CUSTOM_CALL`, `STABLEHLO_REDUCE` / `REDUCE_WINDOW` / `SCATTER` / `SORT` / `CASE`).
-  - **Subgraph layer**: tensors (roles including `State` for KV Cache / Gated DeltaNet recurrent & conv states, dynamic `shape_signature`, `INT4` / `INT2` / `FP8`, `QuantizationParameters` scales/zero_points/min/max + `BlockwiseQuantization` / `MultiAxisQuantization`, `Tensor.sparsity`, `Tensor.variant_tensors`, and tiny inline control/shape/scalar constants `<= 16` elems / `<= 64B` without ever reading model weights), operators (dual-track `OperatorCode`, all 80 non-empty TFLite `BuiltinOptions` + `BuiltinOptions2` tables, FlexBuffers decoding for `CUSTOM` and `StableHLOComposite` attributes with raw-hex fallback), and explicit directed dataflow edges.
-- **Level-4 semantic architecture recovery & HF config reconciliation** (`src/arch.rs`, `src/hf_config.rs`):
-  - Recovers Level-1 multi-model system pipeline (`prefill_decode`, `embedder`, `per_layer_embedder`, `vision_encoder`, `vision_adapter`, `audio_*`, `mtp_drafter`) with inferred inter-component tensor edges and multimodal preprocessor specs (`LlmModelType`).
-  - Traces the residual backbone across standard `[1, 1, D]` decoders, multi-stream hyper-connections (e.g., Qwen4 4-stream `[1, 4, 2048]`), 1-hop reshape PLE injections, and 2D ViT spines.
-  - Classifies per-layer token mixers (`FullAttention`, `SlidingWindowAttention` + ring buffer, Gemma 3n/4 KV-Shared layers, `SparseAttention` QSA + indexer, `GatedDeltaNet`, NPU `DISPATCH_OP`), FFNs (`SwiGLU`, `GeGLU`, `GELU`, `MoE` + gated shared expert), Gemma 4-Norm (Pre+Post), and deduplicated quantization/parameter accounting (excluding quantization scale tables from parameter counts).
-  - Offline `--config <config.json | repo_dir>` reconciliation produces a tri-state audit (`Match` / `Divergence` / `ConfigOnly` / `BinaryOnly`) without ever silently overwriting binary facts.
-- **Exporters & CLI** (`src/export.rs`, `src/main.rs`):
-  - `inspect`: human-readable terminal summary.
-  - `arch`: high-level architecture report (terminal text or visualizer-ready `ArchitectureReport` JSON) with optional `--config` reconciliation.
-  - `dag`: lossless JSON export of the full 3-layer DAG.
-  - `dot`: Graphviz `.dot` export at op level (with subgraph/signature selection, `--layer <N>`, composite expansion, weight folding/expansion, `--op-range`) or architecture level (`--level arch`).
+Modern on-device `.litertlm` bundles can exceed **27 GiB** across multiple `TFLiteModel` sub-models, external `TFLiteWeights` sections, `LlmMetadataProto`, `ExecutorMetadataProto`, and bundled tokenizers. `parse-litertlm` opens files via read-only `mmap` and extracts **100% of non-weight metadata, operator topology, neural architecture structure, and quantization accounting in milliseconds** without paging model weight bytes into memory.
 
-## Quick Start
+---
 
-```bash
-# Build release binary (no external flatc required; bindings are checked in)
-cargo build --release
+## Architecture Overview
 
-# 1. Inspect container sections, signatures, subgraphs, call graph, and op stats
-cargo run --release -- inspect model.litertlm
-
-# List every composite decomposition subgraph instead of grouping by family
-cargo run --release -- inspect model.litertlm --all-subgraphs
-
-# Also print the full Jinja prompt template from LlmMetadataProto
-cargo run --release -- inspect model.litertlm --show-template
-
-# Optional: verify SHA-256 digests recorded in section attributes
-cargo run --release -- inspect model.litertlm --verify-sha256
-
-# 2. Export the complete lossless 3-layer DAG as JSON
-cargo run --release -- dag model.litertlm -o model_dag.json
-
-# Filter to a specific TFLiteModel section and emit compact JSON
-cargo run --release -- dag model.litertlm --section 3 --compact -o prefill_decode.json
-
-# 3. Export a subgraph as Graphviz DOT (select by subgraph index, name, or SignatureDef key)
-cargo run --release -- dot model.litertlm --subgraph decode -o decode.dot
-
-# Expand STABLEHLO_COMPOSITE decomposition subgraphs and slice ops 0..64
-cargo run --release -- dot model.litertlm \
-  --subgraph decode \
-  --expand-composites \
-  --op-range 0..64 \
-  -o decode_slice.dot
-# 4. Recover high-level neural architecture (system pipeline, layers, quant, params)
-cargo run --release -- arch model.litertlm
-
-# Reconcile against a local HuggingFace config.json (or model repo directory) and export JSON
-cargo run --release -- arch model.litertlm --config /path/to/hf_repo/config.json --json -o arch.json
-
-# 5. Export high-level architecture DOT or zoom straight into Layer 3 op-level DOT
-cargo run --release -- dot model.litertlm --level arch -o arch.dot
-cargo run --release -- dot model.litertlm --layer 3 -o layer3.dot
+```mermaid
+flowchart TD
+  File[".litertlm / .tflite Binary (read-only mmap)"] --> Container["Layer 1: Container & Metadata\n32B Header · Sections · VData · SHA-256\nLlmMetadataProto · ExecutorMetadataProto\nHF_Tokenizer_Zlib / SP_Tokenizer"]
+  Container --> Model["Layer 2: Model Graph\nModel.metadata · SignatureDefs · State Feedback Loops\nExternalBufferGroups · Deduplicated Weights\nCross-Subgraph Call Graph"]
+  Model --> Subgraph["Layer 3: Subgraph Dataflow DAG\nAll 80 Non-Empty BuiltinOptions / BuiltinOptions2\nFlexBuffers Custom & Composite Attrs\nQuantization / Sparsity / Variant / Tiny Control Constants"]
+  Subgraph --> Arch["Layer 4: Semantic Architecture Recovery\nSystem Pipeline · Residual Spine · Layer Schedule\nGDN / QSA / SWA / KV-Shared / MoE / PLE / ViT\nQuantization & Parameter Audit"]
+  HfCfg["Optional Local HF config.json"] --> Reconcile["Tri-State Reconciliation\nMatch · Divergence · ConfigOnly · BinaryOnly"]
+  Arch --> Reconcile
+  Reconcile --> Outputs["CLI & Library Outputs\ninspect · arch (--json) · dag (JSON) · dot (Graphviz)"]
 ```
 
-Standalone `.tflite` files (detected via the `"TFL3"` identifier) are also accepted by `inspect`, `arch`, `dag`, and `dot`.
+---
 
-## Library Usage
+## Key Capabilities
+
+### 1. Container, Protobuf & Tokenizer Decoding
+- **Exact `.litertlm` binary container parser** (`src/container.rs`): validates the 32-byte prefix (`LITERTLM` magic, SemVer `major.minor.patch`, `header_end_offset`), FlatBuffers `LiteRTLMMetaData`, all `AnySectionDataType` variants (including `TFLiteWeights` and forward-compatible `Unknown(u8)`), typed `VData` attributes, and optional `--verify-sha256`.
+- **100% `LlmMetadataProto` & `ExecutorMetadataProto` decoding** (`src/proto.rs`, pure-Rust `prost`, no `protoc` required):
+  - `LlmMetadata`: model type, all `LlmModelType` multimodal vision/audio preprocessors & legacy tool-calling configs (`GenericModel`, `Gemma3`, `Gemma3N`, `Gemma4`, `FunctionGemma`, `Qwen3`, `Qwen2p5`, `FastVlm`, `Lfm2`, `MiniCPM5`, `MiniCpmV4`), `max_num_tokens`, start/stop/pad/suppress tokens, sampler parameters, reasoning channels, role-based `prompt_templates`, Jinja chat template, and `tool_call_config`.
+  - `ExecutorMetadata`: authoritative `state_buffers` (Global/Local KV Cache, `TYPE_LINEAR_ATTENTION` states with `sequence_axis` and min/max lengths), `attention_mask_settings`, and NPU executor flags.
+- **Bundled tokenizer decoding & token ID resolution** (`src/tokenizer.rs`):
+  - `HF_Tokenizer_Zlib` (pure-Rust `flate2` `rust_backend`, 8-byte LE uncompressed length prefix + 128 MiB safety cap): extracts BPE/WordPiece/Unigram model type, base/added/special vocabulary counts, pipeline stages, and special tokens.
+  - `SP_Tokenizer` (pure-Rust `prost` SentencePiece `ModelProto`): extracts model type, byte fallback, normalizer flags, `bos/eos/unk/pad`, and control/user-defined tokens.
+  - Automatically resolves numeric `start_token` / `stop_tokens` / `pad_token` / multimodal token IDs from `LlmMetadataProto` into human-readable token text (e.g., `[248046] ("<|im_end|>")`) and reports embedding vocabulary padding deltas.
+
+### 2. Lossless 3-Layer TFLite DAG Extraction
+- **Complete operator option coverage** (`src/tflite.rs`): decodes **all 80 non-empty `BuiltinOptions` (60) and `BuiltinOptions2` (20)** tables from the upstream LiteRT schema (including `FullyConnectedOptions.quantized_bias_type`/`quant_spec`, `GeluOptions.approximate`, `CallOptions` subgraph refs, and all `Stablehlo*` options), plus FlexBuffers decoding for `CUSTOM` and `STABLEHLO_COMPOSITE` attributes with raw-hex fallback for opaque NPU blobs.
+- **Full tensor & model metadata**: extracts `Model.metadata` (auto-decoded UTF-8 text / FlexBuffers / hex preview), `QuantizationParameters` (`scale`, `zero_point`, `min`, `max`, `BlockwiseQuantization`, `MultiAxisQuantization`, `CustomQuantization`), `Tensor.sparsity`, `Tensor.variant_tensors`, dynamic `shape_signature`, and authoritative `state_feedback_edges` across `prefill` -> `decode`.
+- **Tiny inline control constants (never weights)**: decodes tiny inline shape/index/scalar constants (`<= 16` elements and `<= 64` bytes, including pure-Rust IEEE-754 `f16` conversion) so reshape shapes (`[1,20,1,128]`), RoPE slices, and attention scales (`0.0884 = 1/sqrt(128)`) appear directly in JSON and Graphviz DOT without ever touching large weight buffers.
+- **Physical weight deduplication**: tracks unique inline buffers, v3c appended `Buffer.offset`/`size` spans, and v3d `ExternalBuffer` spans across shared signatures (`prefill_128`, `prefill_1024`, `decode`).
+
+### 3. Semantic Architecture Recovery & Offline HF Config Reconciliation
+- **Level-4 architecture recovery** (`src/arch.rs`):
+  - **System pipeline**: classifies `prefill_decode`, `embedder`, `per_layer_embedder`, `vision_encoder`, `vision_adapter`, `audio_*`, and `mtp_drafter` sections and infers inter-component tensor dataflow edges.
+  - **Residual spine tracing**: handles standard `[1, 1, D]` decoders, multi-stream hyper-connection highways (e.g., Qwen4 4-stream `[1, 4, 2048]` + bottleneck gate), 1-hop reshape PLE injections, and 2D ViT spines.
+  - **Block & operator classification**: recovers `FullAttention`, `SlidingWindowAttention` (ring buffer), Gemma 3n/4 KV-Shared layers & 4-Norm (Pre+Post), `SparseAttention` (QSA + block indexer), `GatedDeltaNet` (short conv + recurrent state), `SwiGLU`, `GeGLU`, `GELU` (`approx` vs `exact`), `MoE` (+ scalar-sigmoid-gated shared expert), attention scaling factors, and NPU `DISPATCH_OP` fallbacks.
+  - **Quantization & parameter audit**: separates logical model parameters from `BlockwiseQuantization` scale tables (`quant_scale_bytes`), counts sparse tensors, and audits `quantized_bias_type`.
+- **Offline HuggingFace `config.json` reconciliation** (`src/hf_config.rs`): cross-checks binary facts against local `config.json` (flat or nested multimodal `text_config`/`vision_config`) with tri-state reporting (`MATCH`, `DIVERGENCE`, `CFG_ONLY`, `BIN_ONLY`) — never overwriting binary deployment truth.
+
+---
+
+## Verified Real-World Benchmarks
+
+Tested with `parse-litertlm --release` on real multi-GB `.litertlm` bundles (Apple Silicon):
+
+| Model | File Size | `dag --compact` Time | Total Ops (Undecoded Non-Empty Opts) | Recovered Architecture Highlights | Tokenizer & Metadata |
+| --- | ---: | ---: | ---: | --- | --- |
+| **Qwen3-0.6B** | 327.58 MiB | `0.14s` | 7,878 (**0**) | 28L `GQA(16Q/8KV d=128, QK-Norm) + SwiGLU(3072)`, 596.05M params (`INT4 blockwise(32)` + 35.52 MiB scales), tied embeddings verified | `HF_Tokenizer_Zlib` BPE (`151,669`, +267 pad) · 3 `Model.metadata` |
+| **Nanbeige4.1-3B** | 2.25 GiB | `0.05s` | 5,983 (**0**) | 2 components (`embedder` + `prefill_decode`), 32L `GQA(20Q/4KV d=128, scale=0.0884) + SwiGLU(10496)`, 3.93B params | `SP_Tokenizer` BPE (`166,144`, `166101 -> "<\|im_end\|>"`) · `prompt_templates` · 6 `Model.metadata` |
+| **Qwen4-35B-A3B** | 27.38 GiB | `0.36s` | 27,036 (**0**) | 5 components, **4-stream Hyper-Connections** (`[1,4,2048]`, bottleneck=256), 40L = `10x [3x GatedDeltaNet + 1x QSA(Gated, topk=512, x4, rope=25%)] + MoE(256E/top8 h=512 int4 + Shared 512 sig_gate)`, post-L0 PLE 3-conv (9.83 GiB 3-gram), 27L ViT (`1152, 16x72, mlp=4304 gelu(approx), 2D RoPE`) | `HF_Tokenizer_Zlib` BPE (`248,077`, +243 pad, `248046 -> "<\|im_end\|>"`, `248044 -> "<\|endoftext\|>"`) · 10 `Model.metadata` |
+
+---
+
+## Installation
+
+No external `flatc` or `protoc` toolchain is required (generated FlatBuffers bindings are checked in under `src/schema/`).
+
+```bash
+# Install directly from GitHub
+cargo install --git https://github.com/yuxuetr/parse-litertlm
+
+# Or clone and install locally
+git clone https://github.com/yuxuetr/parse-litertlm.git
+cd parse-litertlm
+cargo install --path . --locked
+```
+
+---
+
+## CLI Quick Start
+
+Standalone `.tflite` files (detected via the `"TFL3"` FlatBuffers identifier) are accepted transparently by all subcommands.
+
+```bash
+# 1. Inspect container sections, tokenizer, metadata, signatures, subgraphs, and op stats
+parse-litertlm inspect model.litertlm
+parse-litertlm inspect model.litertlm --all-subgraphs --show-template
+parse-litertlm inspect model.litertlm --verify-sha256
+
+# 2. Recover high-level architecture (pipeline, layers, quant, params, tokenizer)
+parse-litertlm arch model.litertlm
+parse-litertlm arch model.litertlm --all-layers
+
+# Reconcile against a local HuggingFace config.json (or repo directory) and export JSON
+parse-litertlm arch model.litertlm --config /path/to/hf_repo/config.json --json -o arch.json
+
+# 3. Export the complete lossless 3-layer hierarchical DAG as JSON
+parse-litertlm dag model.litertlm -o model_dag.json
+parse-litertlm dag model.litertlm --section 3 --compact -o prefill_decode.json
+parse-litertlm dag model.litertlm --include-quant-values -o full_quant.json
+
+# 4. Export Graphviz DOT diagrams (architecture overview, layer slice, or raw subgraph)
+parse-litertlm dot model.litertlm --level arch -o arch.dot
+parse-litertlm dot model.litertlm --layer 0 -o layer0.dot
+parse-litertlm dot model.litertlm --subgraph decode --expand-composites --op-range 0..64 -o slice.dot
+
+# Render DOT to SVG with Graphviz
+dot -Tsvg arch.dot -o arch.svg
+```
+
+### Example Output (`parse-litertlm arch qwen4-35b-a3b.litertlm`)
+
+```text
+LiteRT-LM Architecture Report | Container v1.9.0 | File: 27.38 GiB
+Metadata: default_ctx=262144 | thinking=yes | tools=yes | min_runtime=0.21.0
+Control Tokens: stop=[[248046] ("<|im_end|>"), [248044] ("<|endoftext|>")] | pad=[248044] ("<|endoftext|>")
+Tool Call Config: fence="<tool_call>".."</tool_call>", syntax=regex_syntax
+
+Tokenizer (Section #2 | HF_Tokenizer_Zlib | model=BPE):
+  size: 3.73 MiB compressed -> 19.06 MiB uncompressed | vocab: base=248044, added=33, special=27, total=248077 | embedding=248320 (+243 padded)
+  pipeline: pre=Sequence(Split -> ByteLevel) -> post=ByteLevel -> decoder=ByteLevel
+
+System Pipeline (5 components):
+  Sec   Model Type                 Role               Backend      Weights  Est.Param  Signatures
+  #3    tf_lite_prefill_decode     LanguageModel      -          16.79 GiB     34.53B  decode, prefill_1024, prefill_128
+  #4    tf_lite_embedder           Embedder           -         272.81 MiB    508.56M  embedder
+  #5    tf_lite_per_layer_embedder PerLayerEmbedder   -           9.83 GiB     20.48B  per_layer_embedder
+  #6    tf_lite_vision_encoder     VisionEncoder      -         397.76 MiB    415.89M  vision_768
+  #7    tf_lite_vision_adapter     VisionAdapter      -          29.28 MiB     30.68M  vision_adapter
+
+Language Model Backbone (sig='decode' -> sg#0, 40 layers):
+  Dimensions: hidden=2048 | vocab=248320 | layers=40 | max_ctx=1048588 | heads=[16, 32] | kv_heads=[2] | head_dims=[128, 256] | ffn_dim=[512]
+  Residual Stream: MultiStreamHyperConnection | streams=4 | shape=[1, 4, 2048] | bottleneck=256 | write_scaling=true
+  Layer Schedule: 10x [ 3x GatedDeltaNet+MoE+Shared + 1x QSA(Gated)+MoE+Shared ] (20 runs total)
+
+Vision Encoder (Section #6 | sig='vision_768' -> sg#0):
+  layers=27 | hidden=1152 | heads=16 | head_dim=72 | mlp=4304 (gelu(approx)) | norm=LayerNorm | 2d_rope=true | patches=2304
+
+Quantization & Parameter Accounting (deduplicated across all components):
+  Total Unique Weights: 27.31 GiB | Est. Logical Params: 55.96B | Quant Scale Tables: 555.98 MiB | Quant Bias Types: [FLOAT32]
+```
+
+---
+
+## Rust Library Usage
 
 ```rust
-use parse_litertlm::{DotOptions, ParseOptions, export, parse_litertlm_file};
+use parse_litertlm::{
+  ArchSummaryOptions, DotOptions, ParseOptions, analyze_architecture, export,
+  load_hf_config, parse_litertlm_file, reconcile_config,
+};
 
-fn inspect_model(path: &str) -> Result<(), parse_litertlm::ParseError> {
-  let dag = parse_litertlm_file(path, &ParseOptions::default())?;
+fn inspect_model(model_path: &str, hf_config_path: Option<&str>) -> Result<(), parse_litertlm::ParseError> {
+  // Zero-copy mmap parse into full 3-layer DAG (Container -> Model -> Subgraph)
+  let dag = parse_litertlm_file(model_path, &ParseOptions::default())?;
   println!("{}", export::format_summary(&dag));
 
+  // Level-4 semantic architecture recovery + optional offline HF config reconciliation
+  let mut report = analyze_architecture(&dag);
+  if let Some(cfg_path) = hf_config_path {
+    let cfg = load_hf_config(cfg_path)?;
+    report.config_reconciliation = Some(reconcile_config(&report, &cfg));
+  }
+  println!(
+    "{}",
+    export::format_architecture_report(&report, &ArchSummaryOptions::default())
+  );
+
+  // Export high-level architecture DOT or op-level subgraph DOT
+  let arch_dot = export::architecture_to_dot(&report);
+  println!("{arch_dot}");
   if let Some(model) = dag.models.first() {
-    let dot = export::to_dot(model, &DotOptions::default())?;
-    println!("{dot}");
+    let op_dot = export::to_dot(model, &DotOptions::default())?;
+    println!("{op_dot}");
   }
   Ok(())
 }
 ```
 
-## Updating Upstream FlatBuffers Schemas
+---
 
-Generated Rust bindings live in `src/schema/` so standard builds need no `flatc` installation. To refresh from upstream `LiteRT-LM` and `LiteRT` schemas (using `flatc` matching the `flatbuffers` crate version in `Cargo.toml`):
+## Project Structure
+
+| Path | Responsibility |
+| --- | --- |
+| `src/container.rs` | Zero-copy `.litertlm` binary container parser, section directory, `VData`, and optional SHA-256 verification |
+| `src/proto.rs` | Pure-Rust `prost` decoders for `LlmMetadataProto`, `ExecutorMetadataProto`, and all `LlmModelType` variants |
+| `src/tokenizer.rs` | Pure-Rust `HF_Tokenizer_Zlib` (`flate2`) and `SP_Tokenizer` (`prost` `ModelProto`) decoders + token ID resolution |
+| `src/dag.rs` | Strongly typed 3-layer hierarchical DAG IR (`ContainerDag`, `ModelDag`, `SubgraphDag`, tensors, ops, edges) |
+| `src/tflite.rs` | Zero-copy TFLite FlatBuffers parser covering all 80 non-empty `BuiltinOptions`/`BuiltinOptions2`, FlexBuffers, metadata, sparsity, and tiny inline constants |
+| `src/arch.rs` | Level-4 semantic architecture recovery engine (pipeline, residual spine, mixers, FFNs/MoE, ViT, PLE, quantization accounting) |
+| `src/hf_config.rs` | Offline HuggingFace `config.json` parser and tri-state cross-verification engine |
+| `src/export.rs` | Terminal summaries (`inspect`, `arch`) and Graphviz DOT exporters (op-level & architecture-level) |
+| `src/main.rs` | `parse-litertlm` CLI (`inspect`, `arch`, `dag`, `dot`) |
+| `schemas/` & `scripts/gen_schemas.sh` | Vendored upstream LiteRT-LM / LiteRT `.fbs` & `.proto` schemas and FlatBuffers codegen helper |
+| `docs/design.md` | Full technical design specification (v0.1 – v0.3) |
+
+---
+
+## Updating Upstream Schemas & Development
+
+To refresh the checked-in Rust FlatBuffers bindings from upstream LiteRT-LM and LiteRT schemas (using `flatc` matching `flatbuffers` in `Cargo.toml`):
 
 ```bash
 FETCH=1 ./scripts/gen_schemas.sh
 ```
 
-## Development & Quality Checks
+Run the full quality gate suite locally:
 
 ```bash
 cargo fmt -- --check
@@ -105,3 +220,7 @@ cargo nextest run --all-features
 typos
 cargo deny check
 ```
+
+## License
+
+Licensed under the [Apache License, Version 2.0](LICENSE).
