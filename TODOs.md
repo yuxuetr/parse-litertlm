@@ -53,7 +53,7 @@ Verified against `litert-lm-peek`, `litert-lm describe`, and raw protobuf bytes 
   - Profile real `.litertlm` parse breakdown first to establish a measured baseline before and after optimization
   - Replace `serde_json::to_string(_pretty)` buffering in `src/main.rs` with streaming `BufWriter` + `serde_json::to_writer(_pretty)`
   - Replace dynamic `serde_json::Value` DOM parsing in `src/tokenizer.rs` with a minimal typed `Deserialize` structure using `serde::de::IgnoredAny` to skip `model.merges` while preserving exact output and regression tests
-- [ ] **Task 29**: Sync `README.md`, `README_CN.md`, and `docs/design.md` with v0.4–v0.5 changes, bump version, and validate release readiness
+- [x] **Task 29** *(DONE)*: Sync `README.md`, `README_CN.md`, and `docs/design.md` with v0.4–v0.5 changes, bump version, and validate release readiness
   - Update bilingual README capability bullets and `arch` example output (`Qwen4`, `Sampler:`, `Attributes` column, partial RoPE scaling, split context metrics, SHA-256 exit code `2`, `arch --section`)
   - Document v0.4–v0.5 changes in `docs/design.md`, bump `Cargo.toml` version, run all quality gates (`fmt`, `clippy`, `nextest`, `typos`, `deny`), and reinstall local `parse-litertlm` binary
 

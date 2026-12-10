@@ -17,38 +17,39 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/arch-zh.dark.svg">
   <source media="(prefers-color-scheme: light)" srcset="docs/assets/arch-zh.light.svg">
-  <img alt="Rust parse-litertlm 0.1.0 零拷贝二进制解析与网络架构还原架构图：自上而下涵盖只读 mmap 输入（.litertlm 模型包、独立 .tflite、可选本地 HF config.json）、Layer 1 容器与元数据解码（container.rs、proto.rs、tokenizer.rs）、Layer 2 模型图（ModelDag、状态反馈回路与跨子图调用、物理权重去重）、Layer 3 子图数据流 DAG（全部 80 个非空 BuiltinOptions/BuiltinOptions2、FlexBuffers 自定义与复合属性、张量量化/稀疏/极小内联控制常量）、Layer 4 语义级网络架构还原（残差主干、GDN/QSA/SWA/KV-Shared/MoE/PLE/ViT、量化参数审计与离线三态 HF 对账），输出 inspect、dag、dot 与 arch。" src="docs/assets/arch-zh.light.svg" width="100%">
+  <img alt="Rust parse-litertlm 0.5.0 零拷贝二进制解析与网络架构还原架构图：自上而下涵盖只读 mmap 输入（.litertlm 模型包、独立 .tflite、可选本地 HF config.json）、Layer 1 容器与元数据解码（container.rs、proto.rs、tokenizer.rs）、Layer 2 模型图（ModelDag、状态反馈回路与跨子图调用、物理权重去重）、Layer 3 子图数据流 DAG（全部 80 个非空 BuiltinOptions/BuiltinOptions2、FlexBuffers 自定义与复合属性、张量量化/稀疏/极小内联控制常量）、Layer 4 语义级网络架构还原（残差主干、GDN/QSA/SWA/KV-Shared/MoE/PLE/ViT、量化参数审计与离线三态 HF 对账），输出 inspect、dag、dot 与 arch。" src="docs/assets/arch-zh.light.svg" width="100%">
 </picture>
 
-*图：`parse-litertlm` 0.1.0 零拷贝二进制解析与架构还原架构图（只读映射输入 → 容器与元数据 → 模型图 → 子图 DAG → 语义架构还原与对账 → CLI 与库输出）。*
+*图：`parse-litertlm` 0.5.0 零拷贝二进制解析与架构还原架构图（只读映射输入 → 容器与元数据 → 模型图 → 子图 DAG → 语义架构还原与对账 → CLI 与库输出）。*
 
 ---
 
 ## 核心能力
 
 ### 1. 容器、Protobuf 与内置分词器全量解码
-- **`.litertlm` 容器精确解析**（`src/container.rs`）：校验 32 字节文件头（`LITERTLM` 魔数、SemVer 版本号、`header_end_offset`）、FlatBuffers `LiteRTLMMetaData`、全部 `AnySectionDataType` 枚举（含 `TFLiteWeights` 与前向兼容 `Unknown(u8)`）、强类型 `VData` 属性以及可选 `--verify-sha256` 校验。
+- **`.litertlm` 容器精确解析**（`src/container.rs`）：校验 32 字节文件头（`LITERTLM` 魔数、SemVer 版本号、`header_end_offset`）、FlatBuffers `LiteRTLMMetaData`、全部 `AnySectionDataType` 枚举（含 `TFLiteWeights` 与前向兼容 `Unknown(u8)`）、强类型 `VData` 属性（在 `inspect` / `arch` 表格中展示如 `prefer_activation_type` 等非标准分段属性）以及可选 `--verify-sha256`（在 `inspect` 与 `dag` 中发现摘要不匹配时统一返回退出码 `2`）。
 - **`LlmMetadataProto` 与 `ExecutorMetadataProto` 100% 解码**（`src/proto.rs`，纯 Rust `prost`，无需 `protoc`）：
-  - `LlmMetadata`：完整解码全部 `LlmModelType` 多模态视觉/音频预处理器与旧版工具调用配置（`GenericModel`、`Gemma3`、`Gemma3N`、`Gemma4`、`FunctionGemma`、`Qwen3`、`Qwen2p5`、`FastVlm`、`Lfm2`、`MiniCPM5`、`MiniCpmV4`）、默认上下文长度、控制 token、采样参数、推理通道（如 `<think>`）、`prompt_templates`、Jinja 聊天模板与 `tool_call_config`。
+  - `LlmMetadata`：完整解码全部 `LlmModelType` 多模态视觉/音频预处理器与旧版工具调用配置（`GenericModel`、`Gemma3`、`Gemma3N`、`Gemma4`、`FunctionGemma`、`Qwen3`、`Qwen2p5`、`Qwen4` 含 `temporal_patch_size`/视频模态、`FastVlm`、`Lfm2`、`MiniCPM5`、`MiniCpmV4` 及未知 tag 前向兼容回退）、默认上下文长度、控制 token、采样参数（`Sampler:` 在 `inspect`/`arch` 同步呈现）、推理通道（如 `<think>`）、`prompt_templates`、Jinja 聊天模板与 `tool_call_config`。
   - `ExecutorMetadata`：解析权威 `state_buffers`（Global/Local KV Cache、`TYPE_LINEAR_ATTENTION` 线性注意力状态及其 `sequence_axis` 与序列长度上下限）、`attention_mask_settings` 与 NPU 执行器配置。
-- **内置 Tokenizer 解码与数字 Token 文本反查**（`src/tokenizer.rs`）：
-  - `HF_Tokenizer_Zlib`（纯 Rust `flate2` `rust_backend`，兼容 8 字节 LE 解压长度头 + 128 MiB 安全上限）：解析 BPE/WordPiece/Unigram 类型、基础/新增/特殊词表规模、预处理/解码流水线与特殊 token 列表。
+- **流式内置 Tokenizer 解码与数字 Token 文本反查**（`src/tokenizer.rs`）：
+  - `HF_Tokenizer_Zlib`（纯 Rust `flate2` `rust_backend`，兼容 8 字节 LE 解压长度头 + 128 MiB 安全上限）：采用流式 `DeserializeSeed` + 零拷贝借用字符串 + `IgnoredAny` 直接跳过超大 `model.merges` 数组（不构建全量 JSON DOM），解析 BPE/WordPiece/Unigram 类型、基础/新增/特殊词表规模、预处理/解码流水线与特殊/新增 token 列表。
   - `SP_Tokenizer`（纯 Rust `prost` 解析 SentencePiece `ModelProto`）：解析分词类型、`byte_fallback`、normalizer 配置、`bos/eos/unk/pad` 与控制/自定义 token。
   - 自动将 `LlmMetadataProto` 中的数字 token ID 反查为可读文本（例如 `[248046] ("<|im_end|>")`），并在 `arch` 和 `--config` 对账中直接指出词表与 Embedding 矩阵的 padding 差值。
 
 ### 2. 无损三层 TFLite DAG 提取
 - **全部 80 个非空算子选项 100% 覆盖**（`src/tflite.rs`）：覆盖上游 LiteRT Schema 中全部 60 个非空 `BuiltinOptions` 与 20 个非空 `BuiltinOptions2` 表（含 `FullyConnectedOptions.quantized_bias_type/quant_spec`、`GeluOptions.approximate`、`CallOptions` 子图调用边以及全部 `Stablehlo*` 选项），并自动解码 `CUSTOM` 与 `STABLEHLO_COMPOSITE` 的 FlexBuffers 属性（非 FlexBuffers 的 NPU 二进制载荷安全降级为 Hex 预览）。
-- **完整张量与模型元数据**：提取 `Model.metadata`（自动识别 UTF-8 文本 / FlexBuffers / Hex）、`QuantizationParameters`（`scale`、`zero_point`、`min`、`max`、`BlockwiseQuantization`、`MultiAxisQuantization`、`CustomQuantization`）、`Tensor.sparsity`、`Tensor.variant_tensors`、动态 `shape_signature` 以及权威跨步状态反馈边 `state_feedback_edges`（`prefill` -> `decode`）。
+- **完整张量与模型元数据**：提取 `Model.metadata`（自动识别 UTF-8 文本 / FlexBuffers / Hex）、`QuantizationParameters`（`scale`、`zero_point`、`min`、`max`、`BlockwiseQuantization`、`MultiAxisQuantization`、`CustomQuantization`）、`Tensor.sparsity`、`Tensor.variant_tensors`、动态 `shape_signature` 以及权威跨步状态反馈边 `state_feedback_edges`（标注双端 `complete` 绑定状态，覆盖 `prefill` -> `decode`）。
 - **极小内联控制常量（绝不加载模型权重）**：仅针对 `Inline` 且 `<= 16` 元素、`<= 64 B` 的标量/形状/索引常量解码实际数值（含纯 Rust IEEE-754 `f16` 转换），使 Reshape 目标形状（`[1,20,1,128]`）、RoPE 切片范围和注意力缩放因子（`0.0884 = 1/sqrt(128)`）在 JSON 与 Graphviz DOT 中一目了然。
-- **物理权重存储去重**：跨 `prefill_128`/`prefill_1024`/`decode` 等多签名共享张量，按物理缓冲标识精确去重统计 inline、v3c appended（`Buffer.offset`/`size`）与 v3d `ExternalBuffer` 字节数。
+- **物理权重存储去重与边界校验**：跨 `prefill_128`/`prefill_1024`/`decode` 等多签名共享张量，按物理缓冲标识精确去重统计 inline、v3c appended（`Buffer.offset`/`size`）与 v3d `ExternalBuffer` 字节数，并严格校验 appended 与配对外置权重段物理边界（`BufferRangeOutOfBounds`）。
+- **可往返强类型 IR 与流式 CLI JSON**：所有公共 IR 类型同时派生 `serde::Serialize` 与 `serde::Deserialize`；CLI `dag` / `arch --json` 经 `BufWriter` 直接流式输出，避免在内存中构造数十 MB 的中间 JSON 字符串。
 
 ### 3. 语义级网络架构还原与离线 HF `config.json` 对账
 - **Level-4 语义架构还原**（`src/arch.rs`）：
-  - **系统流水线**：识别 `prefill_decode`、`embedder`、`per_layer_embedder`、`vision_encoder`、`vision_adapter`、`audio_*`、`mtp_drafter` 并推断组件间张量连接边。
+  - **系统流水线与多后端选择**：识别 `prefill_decode`、`embedder`、`per_layer_embedder`、`vision_encoder`、`vision_adapter`、`audio_*`、`mtp_drafter` 并推断宿主编排的跨段张量连接边；`arch` 支持 `--section <N>` 与 `--backend <gpu|npu|cpu>` 精准过滤，并在终端和 JSON 中显式汇报未选中的同角色多后端变体（`unselected_variants`）。
   - **残差主干追踪**：支持标准 `[1, 1, D]` 解码器、多流超连接残差高速路（如 Qwen4 4-stream `[1, 4, 2048]` + bottleneck 门控）、1-hop Reshape PLE 注入以及 2D ViT 主干。
   - **层内子模块分类**：精准识别 `FullAttention`、`SlidingWindowAttention`（环形缓存）、Gemma 3n/4 KV-Shared 层与 4-Norm（Pre+Post）、`SparseAttention`（QSA + 块索引器）、`GatedDeltaNet`（短卷积 + 循环状态）、`SwiGLU`、`GeGLU`、`GELU`（`approx`/`exact`）、`MoE`（含标量 Sigmoid 门控共享专家）、注意力缩放因子与 NPU `DISPATCH_OP`。
   - **量化与参数审计**：将 `BlockwiseQuantization` 的 scale 表与逻辑参数量解耦统计，汇报稀疏张量数与 `quantized_bias_type`。
-- **离线 HuggingFace `config.json` 三态对账**（`src/hf_config.rs`）：零联网对比本地 `config.json`（兼容扁平与多模态嵌套 `text_config`/`vision_config`），逐项输出 `MATCH` / `DIVERGENCE` / `CFG_ONLY` / `BIN_ONLY`，绝不静默覆盖二进制部署事实。
+- **离线 HuggingFace `config.json` 三态对账**（`src/hf_config.rs`）：零联网对比本地 `config.json`（兼容扁平与多模态嵌套 `text_config`/`vision_config`），逐项输出 `MATCH` / `DIVERGENCE` / `CFG_ONLY` / `BIN_ONLY`，支持 Partial RoPE 有效基数换算（`effective_theta = max_timescale^partial_rotary_factor`）及三类上下文指标分列（`config.max_position_embeddings`、KV Cache 物理分配容量含对齐槽说明、`binary.deploy_max_num_tokens`），绝不静默覆盖二进制部署事实。
 
 ---
 
@@ -88,11 +89,13 @@ cargo install --path . --locked
 # 1. 查看容器分段、分词器、元数据、签名、子图结构与算子统计
 parse-litertlm inspect model.litertlm
 parse-litertlm inspect model.litertlm --all-subgraphs --show-template
-parse-litertlm inspect model.litertlm --verify-sha256
+parse-litertlm inspect model.litertlm --verify-sha256  # 若任一段摘要不匹配将返回退出码 2
 
 # 2. 还原高层网络架构（系统流水线、层级结构、量化与参数审计、分词器）
 parse-litertlm arch model.litertlm
 parse-litertlm arch model.litertlm --all-layers
+parse-litertlm arch model.litertlm --section 3
+parse-litertlm arch model.litertlm --backend npu
 
 # 联合本地 HuggingFace config.json（或模型仓库目录）进行三态对账并导出 JSON
 parse-litertlm arch model.litertlm --config /path/to/hf_repo/config.json --json -o arch.json
@@ -164,7 +167,7 @@ fn inspect_model(model_path: &str, hf_config_path: Option<&str>) -> Result<(), p
 | `src/export.rs` | 终端摘要（`inspect`、`arch`）与 Graphviz DOT 导出器（算子级与架构级） |
 | `src/main.rs` | `parse-litertlm` 命令行入口（`inspect`、`arch`、`dag`、`dot`） |
 | `schemas/` 与 `scripts/gen_schemas.sh` | 上游 LiteRT-LM / LiteRT `.fbs` 与 `.proto` 定义及 FlatBuffers 代码生成脚本 |
-| `docs/design.md` | 完整技术设计文档（v0.1 – v0.3） |
+| `docs/design.md` | 完整技术设计文档（v0.1 – v0.5） |
 
 ---
 

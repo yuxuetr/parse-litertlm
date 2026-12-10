@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000" width="1600" height="1000" role="img" aria-labelledby="svg-title svg-desc" xml:space="preserve">
-  <title id="svg-title">parse-litertlm 0.1.0 LiteRT-LM / TFLite 解析器架构图</title>
-  <desc id="svg-desc">Rust parse-litertlm 0.1.0 零拷贝二进制解析与网络架构还原架构图：自上而下涵盖只读 mmap 输入（.litertlm 模型包、独立 .tflite、可选本地 HF config.json）、Layer 1 容器与元数据解码（container.rs、proto.rs、tokenizer.rs）、Layer 2 模型图（ModelDag、状态反馈回路与跨子图调用、物理权重去重）、Layer 3 子图数据流 DAG（全部 80 个非空 BuiltinOptions/BuiltinOptions2、FlexBuffers 自定义与复合属性、张量量化/稀疏/极小内联控制常量）、Layer 4 语义级网络架构还原（残差主干、GDN/QSA/SWA/KV-Shared/MoE/PLE/ViT、量化参数审计与离线三态 HF 对账），输出 inspect、dag、dot 与 arch。</desc>
+  <title id="svg-title">parse-litertlm 0.5.0 LiteRT-LM / TFLite 解析器架构图</title>
+  <desc id="svg-desc">Rust parse-litertlm 0.5.0 零拷贝二进制解析与网络架构还原架构图：自上而下涵盖只读 mmap 输入（.litertlm 模型包、独立 .tflite、可选本地 HF config.json）、Layer 1 容器与元数据解码（container.rs、proto.rs、tokenizer.rs）、Layer 2 模型图（ModelDag、状态反馈回路与跨子图调用、物理权重去重）、Layer 3 子图数据流 DAG（全部 80 个非空 BuiltinOptions/BuiltinOptions2、FlexBuffers 自定义与复合属性、张量量化/稀疏/极小内联控制常量）、Layer 4 语义级网络架构还原（残差主干、GDN/QSA/SWA/KV-Shared/MoE/PLE/ViT、量化参数审计与离线三态 HF 对账），输出 inspect、dag、dot 与 arch。</desc>
   <defs>
     <style><![CDATA[
       @keyframes archFlow {
@@ -43,7 +43,7 @@
   <rect x="0" y="0" width="1600" height="1000" fill="url(#bg-dots)"/>
   <g id="header">
     <rect x="24" y="16" width="5" height="48" rx="2.5" fill="#FB923C"/>
-    <text x="40" y="37" font-size="23" font-weight="800" fill="#F8FAFC"><tspan font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace'>parse-litertlm 0.1.0&#160;</tspan><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>架构</tspan></text>
+    <text x="40" y="37" font-size="23" font-weight="800" fill="#F8FAFC"><tspan font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace'>parse-litertlm 0.5.0&#160;</tspan><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>架构</tspan></text>
     <text x="40" y="60" font-size="13.5" font-weight="500" fill="#CBD5E1"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>纯 Rust 零拷贝流水线：只读&#160;</tspan><tspan font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace'>mmap</tspan><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>（.litertlm / .tflite）→ 无损三层 DAG IR → Level-4 语义网络架构还原与离线 HF 对账</tspan></text>
   </g>
   <g id="lanes">

@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000" width="1600" height="1000" role="img" aria-labelledby="svg-title svg-desc" xml:space="preserve">
-  <title id="svg-title">parse-litertlm 0.1.0 Architecture Diagram</title>
-  <desc id="svg-desc">Rust parse-litertlm 0.1.0 zero-copy binary parser and neural architecture recovery architecture diagram: read-only mmap inputs (.litertlm bundle, standalone .tflite, optional local HF config.json) flow through Layer 1 Container, Protobuf, and Tokenizer decoders, Layer 2 ModelDag (SignatureDefs, state feedback loops, call graph, deduplicated weights), Layer 3 SubgraphDag (all 80 non-empty BuiltinOptions/BuiltinOptions2, FlexBuffers custom/composite attrs, tensor quantization, sparsity, and tiny inline control constants), Layer 4 semantic architecture recovery (residual spine, GDN/QSA/SWA/KV-Shared/MoE/PLE/ViT, quantization audit, and offline tri-state HF config reconciliation), to CLI and Rust library outputs (inspect, dag, dot, arch).</desc>
+  <title id="svg-title">parse-litertlm 0.5.0 Architecture Diagram</title>
+  <desc id="svg-desc">Rust parse-litertlm 0.5.0 zero-copy binary parser and neural architecture recovery architecture diagram: read-only mmap inputs (.litertlm bundle, standalone .tflite, optional local HF config.json) flow through Layer 1 Container, Protobuf, and Tokenizer decoders, Layer 2 ModelDag (SignatureDefs, state feedback loops, call graph, deduplicated weights), Layer 3 SubgraphDag (all 80 non-empty BuiltinOptions/BuiltinOptions2, FlexBuffers custom/composite attrs, tensor quantization, sparsity, and tiny inline control constants), Layer 4 semantic architecture recovery (residual spine, GDN/QSA/SWA/KV-Shared/MoE/PLE/ViT, quantization audit, and offline tri-state HF config reconciliation), to CLI and Rust library outputs (inspect, dag, dot, arch).</desc>
   <defs>
     <style><![CDATA[
       @keyframes archFlow {
@@ -43,7 +43,7 @@
   <rect x="0" y="0" width="1600" height="1000" fill="url(#bg-dots)"/>
   <g id="header">
     <rect x="24" y="16" width="5" height="48" rx="2.5" fill="#FB923C"/>
-    <text x="40" y="37" font-size="23" font-weight="800" fill="#F8FAFC"><tspan font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace'>parse-litertlm 0.1.0 Architecture Diagram</tspan></text>
+    <text x="40" y="37" font-size="23" font-weight="800" fill="#F8FAFC"><tspan font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace'>parse-litertlm 0.5.0 Architecture Diagram</tspan></text>
     <text x="40" y="60" font-size="13.5" font-weight="500" fill="#CBD5E1"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>Zero-copy pure-Rust pipeline: read-only&#160;</tspan><tspan font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace'>mmap</tspan><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>&#160;(.litertlm / .tflite) → 3-layer lossless DAG IR → Level-4 architecture recovery &amp; offline HF reconciliation</tspan></text>
   </g>
   <g id="lanes">

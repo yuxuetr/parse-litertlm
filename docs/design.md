@@ -1,4 +1,4 @@
-# `parse-litertlm` v0.1 Design Specification
+# `parse-litertlm` Design Specification (v0.1 – v0.5)
 
 ## 1. Objective & Scope
 
@@ -62,16 +62,20 @@ Verified against `google-ai-edge/LiteRT` (`tflite/converter/schema/schema.fbs`, 
 ```text
 src/
 ├── lib.rs            # Public crate API & high-level entrypoints
-├── main.rs           # `parse-litertlm` CLI (`inspect`, `dag`, `dot`)
+├── main.rs           # `parse-litertlm` CLI (`inspect`, `arch`, `dag`, `dot`) with streaming JSON
 ├── error.rs          # `ParseError` (thiserror, zero unwrap in prod code)
 ├── schema/           # Checked-in `flatc --rust` bindings (no build-time flatc dep)
 │   ├── mod.rs
 │   ├── litertlm_header_schema_generated.rs
 │   └── tflite_schema_generated.rs
 ├── container.rs      # `.litertlm` 32B prefix + FlatBuffers header + mmap wrapper
-├── dag.rs            # Lossless 3-layer DAG IR types (serde Serialize)
-├── tflite.rs         # Zero-copy TFLite -> ModelDag parser + FlexBuffers decoder
-└── export.rs         # Terminal summary formatter + Graphviz `.dot` exporter
+├── proto.rs          # Pure-Rust `prost` decoders for `LlmMetadataProto` & `ExecutorMetadataProto`
+├── tokenizer.rs      # Streaming `HF_Tokenizer_Zlib` (`flate2`) & `SP_Tokenizer` (`prost`) decoders
+├── dag.rs            # Lossless 3-layer DAG IR types (`Serialize` + `Deserialize`)
+├── tflite.rs         # Zero-copy TFLite -> ModelDag parser + FlexBuffers + 80 BuiltinOptions
+├── arch.rs           # Level-4 semantic architecture recovery + multi-backend selection
+├── hf_config.rs      # Offline HuggingFace `config.json` parser & tri-state reconciliation
+└── export.rs         # Terminal summary formatters + Graphviz `.dot` exporters (op & arch)
 schemas/
 ├── litertlm_header_schema.fbs
 └── tflite_schema.fbs
@@ -106,7 +110,7 @@ v0.2 adds a **Layer-4 semantic architecture recovery layer** on top of the lossl
   - **Block Classification**: Recognizes `FullAttention` / `SlidingWindowAttention` (incl. `TYPE_LOCAL_*`, `is_ring_buffer`, Gemma 3n/4 KV-shared layers, 4-Norm Pre+Post, QK-Norm, output gating), `SparseAttention` (Qwen4 QSA + indexer), `GatedDeltaNet` (short conv + `gated_delta_update`), `DenseMlp` (`SwiGLU`/`GeGLU`/`GELU`, fused & unfused), `MoE` (`CUSTOM:moe` + gated shared expert), `PleInjection`, and `NpuDispatchOpaque` (`CUSTOM:DISPATCH_OP`).
   - **Quantization & Parameter Accounting**: Deduplicated unique weight breakdown by `(dtype, quantization_scheme)` with exact bytes and estimated logical parameter counts.
 - `src/hf_config.rs`:
-  - Offline parser for HuggingFace `config.json` (flat and nested `text_config`/`vision_config`/`audio_config`) and field-by-field tri-state reconciliation against `ArchitectureReport`.
+  - Offline parser for HuggingFace `config.json` (flat and nested `text_config`/`vision_config`; `audio_config` planned for v0.7) and field-by-field tri-state reconciliation against `ArchitectureReport`.
 - `src/export.rs`, `src/lib.rs`, `src/main.rs`:
   - `parse-litertlm arch <FILE> [--config <PATH>] [--json] [--compact] [--all-layers]`
   - `parse-litertlm dot <FILE> [--level op|arch] [--layer <N>]`
@@ -130,7 +134,29 @@ v0.3 closes every remaining metadata/topology/quantization gap in the `.litertlm
 
 ---
 
-## 6. Verification & Testing Strategy
+## 6. v0.4 – v0.5 Engineering Hardening, Multi-Backend Support & Performance
+
+- **Qwen4 Audit & CLI Parity (v0.4)**:
+  - Added `LlmModelType::Qwen4` (oneof tag `14`, including `temporal_patch_size` / video modality) and forward-compatible fallback on unknown oneof tags in `src/proto.rs`.
+  - Surfaced non-standard section attributes (such as `prefer_activation_type`) in `inspect` and `arch`, clarified added vs. special tokenizer headings, and exposed `sampler_params` in `arch` text and JSON outputs.
+- **Reconciliation, Bounds & Digest Integrity**:
+  - Scaled partial RoPE comparisons (`effective_theta = max_timescale^partial_rotary_factor`) and separated `config.max_position_embeddings`, physical KV cache capacity (annotating alignment slots within `+64`), and `binary.deploy_max_num_tokens`.
+  - Unified `--verify-sha256` mismatch reporting to return exit code `2` across `inspect` and `dag`, added physical section bounds validation (`BufferRangeOutOfBounds`) for v3c appended and paired `TFLiteWeights` v3d external buffers, and marked bidirectional `complete` status on `StateFeedbackEdge`.
+- **Multi-Backend Architecture Selection (`src/arch.rs`, `src/main.rs`, `src/export.rs`)**:
+  - Added `ArchOptions`, `UnselectedComponentVariant`, and `analyze_architecture_with_options`, wiring `--section` and `--backend` to `parse-litertlm arch` (and `--section` into `dot --level arch`).
+  - Prevented duplicate-role backend variants (e.g., GPU + NPU `tf_lite_prefill_decode`) from being silently dropped by surfacing unselected variants in both terminal tables and JSON (`unselected_variants`) and annotating Backbone/Vision/PLE headings with section & backend identifiers.
+- **IR Round-Tripping & Error Cleanup (`src/error.rs`, `src/*.rs`)**:
+  - Removed unconstructed `ParseError::SectionSha256Mismatch`.
+  - Derived `serde::Deserialize` across all public IR structs and enums (`#[serde(default)]` on skipped empty/zero fields and lossless 64-bit integer/float ordering on untagged `MetadataValue`).
+- **Performance & Memory Optimizations (`src/main.rs`, `src/tokenizer.rs`)**:
+  - Replaced buffered `serde_json::to_string(_pretty)` in CLI `dag`/`arch` with streaming 64 KiB `BufWriter` + `serde_json::to_writer(_pretty)`.
+  - Replaced full `serde_json::Value` DOM parsing in `decode_hf_tokenizer_zlib` with a streaming `DeserializeSeed` + zero-copy `BorrowedStr` + `IgnoredAny` (skipping `model.merges` and scanning `model.vocab` without heap map allocation). Measured on a 248K-vocab / 247K-merges (8.81 MB) release benchmark: median decode latency dropped `71.09 ms -> 25.48 ms` (**2.79x faster**), and peak RSS dropped `83.71 MB -> 26.61 MB` (**-68.2%**).
+- **CI & Release Automation (`.github/workflows/build.yml`, `cliff.toml`)**:
+  - Added `tags: ['v*']` trigger for isolated `release` job (`git-cliff` + `action-gh-release@v2`), added `typos` and `cargo deny check` gates, expanded `test` matrix across `ubuntu-latest`, `macos-latest`, and `windows-latest`, and fixed `cliff.toml` `$REPO` URL.
+
+---
+
+## 7. Verification & Testing Strategy
 
 - **Unit & Integration Tests (synthetic binary fixtures)**:
   - Programmatically construct genuine FlatBuffers binary `.litertlm` files using `flatbuffers::FlatBufferBuilder` and `flexbuffers::Builder`, covering:
