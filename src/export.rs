@@ -1286,6 +1286,25 @@ pub fn format_architecture_report(
       );
     }
   }
+  if !report.unselected_variants.is_empty() {
+    let _ = writeln!(
+      &mut out,
+      "  Unselected Variants (use --section <N> or --backend <B> to inspect):"
+    );
+    for v in &report.unselected_variants {
+      let sec = v
+        .section_index
+        .map_or_else(|| "-".to_owned(), |i| format!("#{i}"));
+      let _ = writeln!(
+        &mut out,
+        "    {:<5} {:<26} {:<18} backend={}",
+        sec,
+        v.model_type.as_deref().unwrap_or("unknown"),
+        format!("{:?}", v.role),
+        v.backend_constraint.as_deref().unwrap_or("-"),
+      );
+    }
+  }
   let meta_rows: Vec<String> = report
     .pipeline
     .components
@@ -1312,10 +1331,21 @@ pub fn format_architecture_report(
 
   // Language Model Backbone
   if let Some(lm) = &report.language_model {
+    let mut lm_header_parts = Vec::new();
+    if let Some(sec_idx) = lm.section_index {
+      lm_header_parts.push(format!("Section #{sec_idx}"));
+      if let Some(backend) = component_backend(&report.pipeline.components, sec_idx) {
+        lm_header_parts.push(format!("backend={backend}"));
+      }
+    }
+    lm_header_parts.push(format!(
+      "sig='{}' -> sg#{}, {} layers",
+      lm.canonical_signature, lm.canonical_subgraph, lm.dimensions.num_layers
+    ));
     let _ = writeln!(
       &mut out,
-      "\nLanguage Model Backbone (sig='{}' -> sg#{}, {} layers):",
-      lm.canonical_signature, lm.canonical_subgraph, lm.dimensions.num_layers,
+      "\nLanguage Model Backbone ({}):",
+      lm_header_parts.join(" | "),
     );
     let d = &lm.dimensions;
     let _ = writeln!(
@@ -1459,9 +1489,13 @@ pub fn format_architecture_report(
 
   // Vision Encoder
   if let Some(vis) = &report.vision_encoder {
+    let backend_suffix = vis
+      .section_index
+      .and_then(|sec| component_backend(&report.pipeline.components, sec))
+      .map_or_else(String::new, |b| format!(" | backend={b}"));
     let _ = writeln!(
       &mut out,
-      "\nVision Encoder (Section #{} | sig='{}' -> sg#{}):",
+      "\nVision Encoder (Section #{}{backend_suffix} | sig='{}' -> sg#{}):",
       vis.section_index.unwrap_or(0),
       vis.canonical_signature,
       vis.canonical_subgraph,
@@ -1494,9 +1528,13 @@ pub fn format_architecture_report(
 
   // Per-Layer Embedder
   if let Some(ple) = &report.per_layer_embedder {
+    let backend_suffix = ple
+      .section_index
+      .and_then(|sec| component_backend(&report.pipeline.components, sec))
+      .map_or_else(String::new, |b| format!(" | backend={b}"));
     let _ = writeln!(
       &mut out,
-      "\nPer-Layer Embedder (Section #{} | sig='{}'):",
+      "\nPer-Layer Embedder (Section #{}{backend_suffix} | sig='{}'):",
       ple.section_index.unwrap_or(0),
       ple.signature,
     );
@@ -1620,6 +1658,16 @@ fn write_layer_detail_line(out: &mut String, layer: &TransformerLayerArch) {
       format_bytes(inj.weight_bytes),
     );
   }
+}
+
+fn component_backend(
+  components: &[crate::arch::ComponentSummary],
+  section_index: usize,
+) -> Option<&str> {
+  components
+    .iter()
+    .find(|c| c.section_index == Some(section_index))
+    .and_then(|c| c.backend_constraint.as_deref())
 }
 
 fn format_mixer_short(m: &MixerBlock) -> String {
@@ -3036,6 +3084,7 @@ mod tests {
         components: Vec::new(),
         edges: Vec::new(),
       },
+      unselected_variants: Vec::new(),
       language_model: None,
       vision_encoder: None,
       per_layer_embedder: None,
@@ -3245,6 +3294,7 @@ mod tests {
       }),
       vision_encoder: None,
       per_layer_embedder: None,
+      unselected_variants: Vec::new(),
       quantization_summary: crate::arch::QuantizationSummary::default(),
       config_reconciliation: None,
     };
@@ -3262,5 +3312,85 @@ mod tests {
     assert!(dot.contains("lm_inj_0_0 -> lm_run_1;"));
     assert!(dot.contains("lm_run_1 -> lm_head;"));
     assert!(dot.trim_end().ends_with('}'));
+  }
+
+  #[test]
+  fn formats_unselected_variants_and_backend_annotated_backbone_heading() {
+    let report = ArchitectureReport {
+      format_version: crate::container::FormatVersion {
+        major: 1,
+        minor: 9,
+        patch: 0,
+      },
+      file_size: 4096,
+      llm_metadata: None,
+      tokenizer: None,
+      pipeline: crate::arch::SystemPipeline {
+        components: vec![crate::arch::ComponentSummary {
+          section_index: Some(3),
+          model_type: Some("tf_lite_prefill_decode".to_owned()),
+          role: crate::arch::ComponentRole::LanguageModel,
+          backend_constraint: Some("npu".to_owned()),
+          signatures: vec!["decode".to_owned()],
+          weight_bytes: 2048,
+          estimated_params: 1024,
+          quantization_buckets: Vec::new(),
+          section_attributes: BTreeMap::new(),
+          metadata: Vec::new(),
+        }],
+        edges: Vec::new(),
+      },
+      unselected_variants: vec![crate::arch::UnselectedComponentVariant {
+        role: crate::arch::ComponentRole::LanguageModel,
+        section_index: Some(2),
+        model_type: Some("tf_lite_prefill_decode".to_owned()),
+        backend_constraint: Some("gpu".to_owned()),
+      }],
+      language_model: Some(crate::arch::LanguageModelArch {
+        section_index: Some(3),
+        canonical_signature: "decode".to_owned(),
+        canonical_subgraph: 0,
+        dimensions: crate::arch::ModelDimensions {
+          num_layers: 2,
+          hidden_size: Some(256),
+          ..Default::default()
+        },
+        residual_stream: crate::arch::ResidualStreamInfo {
+          kind: crate::arch::ResidualStreamKind::Standard,
+          num_streams: 1,
+          stream_shape: vec![1, 1, 256],
+          bottleneck_dim: None,
+          uses_stream_write_scaling: false,
+        },
+        attention_mask: None,
+        stem: None,
+        layer_schedule: Vec::new(),
+        layers: Vec::new(),
+        head: None,
+        special_operators: Vec::new(),
+      }),
+      vision_encoder: None,
+      per_layer_embedder: None,
+      quantization_summary: crate::arch::QuantizationSummary::default(),
+      config_reconciliation: None,
+    };
+
+    let txt = format_architecture_report(&report, &ArchSummaryOptions::default());
+    assert!(txt.contains("Unselected Variants (use --section <N> or --backend <B> to inspect):"));
+    assert!(txt.contains("#2    tf_lite_prefill_decode     LanguageModel      backend=gpu"));
+    assert!(txt.contains(
+      "Language Model Backbone (Section #3 | backend=npu | sig='decode' -> sg#0, 2 layers):"
+    ));
+
+    let json_val: serde_json::Value = serde_json::to_value(&report).expect("arch json");
+    assert_eq!(
+      json_val["unselected_variants"].as_array().map(Vec::len),
+      Some(1)
+    );
+    assert_eq!(json_val["unselected_variants"][0]["section_index"], 2);
+    assert_eq!(
+      json_val["unselected_variants"][0]["backend_constraint"],
+      "gpu"
+    );
   }
 }

@@ -2,17 +2,40 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
 use serde::Serialize;
 
-use crate::container::{FormatVersion, MetadataValue, SectionInfo};
+use crate::container::{FormatVersion, MetadataValue, SectionDataType, SectionInfo};
 use crate::dag::{
   ContainerDag, DecodedCustomOptions, ModelDag, ModelMetadataEntry, OperatorNode,
   QuantizationDetailsInfo, SmallConstantValue, SubgraphDag, TensorNode, TensorRole, TensorStorage,
 };
+use crate::error::ParseError;
 use crate::hf_config::ConfigReconciliation;
 use crate::proto::{
   AttentionMaskSettingsInfo, ChannelInfo, LegacyToolCallInfo, MultimodalPreprocessorInfo,
   PromptTemplatesInfo, SamplerParamsInfo, StateBufferType, TokenSpec, ToolCallConfigInfo,
 };
 use crate::tokenizer::TokenizerInfo;
+
+/// Selection filters for [`analyze_architecture_with_options`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ArchOptions {
+  /// Restrict analysis to a specific `TFLiteModel` container section index.
+  pub section_index: Option<usize>,
+  /// Select `TFLiteModel` variants matching this backend constraint (case-insensitive, e.g. `gpu`, `npu`, `cpu`).
+  pub backend: Option<String>,
+}
+
+/// A `TFLiteModel` section in the container that was not selected for deep architecture recovery
+/// (for example, an additional backend variant sharing the same [`ComponentRole`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct UnselectedComponentVariant {
+  pub role: ComponentRole,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub section_index: Option<usize>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub model_type: Option<String>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub backend_constraint: Option<String>,
+}
 
 /// Top-level Level-4 semantic architecture report recovered from a `.litertlm` container.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -24,6 +47,8 @@ pub struct ArchitectureReport {
   #[serde(skip_serializing_if = "Option::is_none")]
   pub tokenizer: Option<TokenizerInfo>,
   pub pipeline: SystemPipeline,
+  #[serde(skip_serializing_if = "Vec::is_empty")]
+  pub unselected_variants: Vec<UnselectedComponentVariant>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub language_model: Option<LanguageModelArch>,
   #[serde(skip_serializing_if = "Option::is_none")]
@@ -617,7 +642,249 @@ pub struct PerLayerEmbedderArch {
 }
 
 /// Analyzes a parsed [`ContainerDag`] and recovers its Level-4 [`ArchitectureReport`].
+///
+/// When multiple `TFLiteModel` sections share the same [`ComponentRole`] (e.g., GPU and NPU
+/// variants), the first section is deeply analyzed and all additional same-role variants are
+/// recorded in [`ArchitectureReport::unselected_variants`]. Use
+/// [`analyze_architecture_with_options`] to target a specific `--section` or `--backend`.
 pub fn analyze_architecture(dag: &ContainerDag) -> ArchitectureReport {
+  let active_models: Vec<&ModelDag> = dag.models.iter().collect();
+  let unselected_variants = collect_default_unselected_variants(dag);
+  build_architecture_report(dag, &active_models, unselected_variants)
+}
+
+/// Analyzes a parsed [`ContainerDag`] with optional section or backend selection filters.
+pub fn analyze_architecture_with_options(
+  dag: &ContainerDag,
+  options: &ArchOptions,
+) -> Result<ArchitectureReport, ParseError> {
+  if let Some(target_idx) = options.section_index {
+    let selected = dag
+      .models
+      .iter()
+      .find(|m| m.section_index == Some(target_idx))
+      .ok_or_else(|| {
+        let avail: Vec<String> = dag
+          .models
+          .iter()
+          .filter_map(|m| m.section_index.map(|i| format!("#{i}")))
+          .collect();
+        ParseError::Selection(format!(
+          "TFLiteModel section #{target_idx} not found (available sections: {})",
+          if avail.is_empty() {
+            "none".to_owned()
+          } else {
+            avail.join(", ")
+          }
+        ))
+      })?;
+
+    if let Some(want_backend) = options.backend.as_deref()
+      && !backend_matches(selected.backend_constraint.as_deref(), want_backend)
+    {
+      return Err(ParseError::Selection(format!(
+        "section #{target_idx} has backend '{}', which does not match requested --backend '{want_backend}'",
+        selected.backend_constraint.as_deref().unwrap_or("none"),
+      )));
+    }
+
+    let selected_role = ComponentRole::from_model_type(selected.model_type.as_deref());
+    let unselected_variants = collect_same_role_siblings(dag, Some(target_idx), selected_role);
+    return Ok(build_architecture_report(
+      dag,
+      &[selected],
+      unselected_variants,
+    ));
+  }
+
+  if let Some(want_backend) = options.backend.as_deref() {
+    let any_match = dag
+      .models
+      .iter()
+      .any(|m| backend_matches(m.backend_constraint.as_deref(), want_backend));
+    if !any_match {
+      let available: BTreeSet<&str> = dag
+        .models
+        .iter()
+        .filter_map(|m| m.backend_constraint.as_deref())
+        .collect();
+      let avail_str = if available.is_empty() {
+        "none".to_owned()
+      } else {
+        available.into_iter().collect::<Vec<_>>().join(", ")
+      };
+      return Err(ParseError::Selection(format!(
+        "no TFLiteModel section matches backend '{want_backend}' (available backends: {avail_str})"
+      )));
+    }
+
+    // Group named roles so each role prefers a matching backend, falling back only to
+    // backend-agnostic shared sections (`backend_constraint == None`).
+    let mut role_winner: HashMap<ComponentRole, usize> = HashMap::new();
+    for (idx, model) in dag.models.iter().enumerate() {
+      let role = ComponentRole::from_model_type(model.model_type.as_deref());
+      if role == ComponentRole::Unknown {
+        continue;
+      }
+      let is_match = backend_matches(model.backend_constraint.as_deref(), want_backend);
+      let is_shared = model.backend_constraint.is_none();
+      match role_winner.get(&role).copied() {
+        None => {
+          if is_match || is_shared {
+            role_winner.insert(role, idx);
+          }
+        }
+        Some(prev_idx) => {
+          let prev_matched = dag
+            .models
+            .get(prev_idx)
+            .is_some_and(|p| backend_matches(p.backend_constraint.as_deref(), want_backend));
+          if is_match && !prev_matched {
+            role_winner.insert(role, idx);
+          }
+        }
+      }
+    }
+
+    let selected_indices: HashSet<usize> = role_winner.values().copied().collect();
+    let mut active_models = Vec::new();
+    let mut unselected_variants = Vec::new();
+    for (idx, model) in dag.models.iter().enumerate() {
+      let role = ComponentRole::from_model_type(model.model_type.as_deref());
+      let keep = if role == ComponentRole::Unknown {
+        backend_matches(model.backend_constraint.as_deref(), want_backend)
+          || model.backend_constraint.is_none()
+      } else {
+        selected_indices.contains(&idx)
+      };
+      if keep {
+        active_models.push(model);
+      } else {
+        unselected_variants.push(UnselectedComponentVariant {
+          role,
+          section_index: model.section_index,
+          model_type: model.model_type.clone(),
+          backend_constraint: model.backend_constraint.clone(),
+        });
+      }
+    }
+
+    return Ok(build_architecture_report(
+      dag,
+      &active_models,
+      unselected_variants,
+    ));
+  }
+
+  Ok(analyze_architecture(dag))
+}
+
+fn backend_matches(actual: Option<&str>, expected: &str) -> bool {
+  actual.is_some_and(|b| b.eq_ignore_ascii_case(expected))
+}
+
+fn collect_default_unselected_variants(dag: &ContainerDag) -> Vec<UnselectedComponentVariant> {
+  let mut seen_roles: HashSet<ComponentRole> = HashSet::new();
+  let mut covered_sections: HashSet<usize> = HashSet::new();
+  let mut unselected = Vec::new();
+
+  for model in &dag.models {
+    if let Some(idx) = model.section_index {
+      covered_sections.insert(idx);
+    }
+    let role = ComponentRole::from_model_type(model.model_type.as_deref());
+    if role == ComponentRole::Unknown {
+      continue;
+    }
+    if !seen_roles.insert(role) {
+      unselected.push(UnselectedComponentVariant {
+        role,
+        section_index: model.section_index,
+        model_type: model.model_type.clone(),
+        backend_constraint: model.backend_constraint.clone(),
+      });
+    }
+  }
+
+  // Also surface any unparsed TFLiteModel sections from the container header sharing a selected role
+  // (e.g. if the caller parsed the ContainerDag with ParseOptions::section_filter).
+  for sec in &dag.sections {
+    if sec.data_type != SectionDataType::TFLiteModel || covered_sections.contains(&sec.index) {
+      continue;
+    }
+    let role = ComponentRole::from_model_type(sec.model_type.as_deref());
+    if role != ComponentRole::Unknown && seen_roles.contains(&role) {
+      unselected.push(UnselectedComponentVariant {
+        role,
+        section_index: Some(sec.index),
+        model_type: sec.model_type.clone(),
+        backend_constraint: sec.backend_constraint.clone(),
+      });
+    }
+  }
+
+  unselected
+}
+
+fn collect_same_role_siblings(
+  dag: &ContainerDag,
+  selected_section: Option<usize>,
+  selected_role: ComponentRole,
+) -> Vec<UnselectedComponentVariant> {
+  if selected_role == ComponentRole::Unknown {
+    return Vec::new();
+  }
+  let mut covered_sections: HashSet<usize> = HashSet::new();
+  if let Some(idx) = selected_section {
+    covered_sections.insert(idx);
+  }
+  let mut siblings = Vec::new();
+
+  for sec in &dag.sections {
+    if sec.data_type != SectionDataType::TFLiteModel || covered_sections.contains(&sec.index) {
+      continue;
+    }
+    if ComponentRole::from_model_type(sec.model_type.as_deref()) == selected_role {
+      covered_sections.insert(sec.index);
+      siblings.push(UnselectedComponentVariant {
+        role: selected_role,
+        section_index: Some(sec.index),
+        model_type: sec.model_type.clone(),
+        backend_constraint: sec.backend_constraint.clone(),
+      });
+    }
+  }
+
+  for model in &dag.models {
+    if let Some(idx) = model.section_index
+      && covered_sections.contains(&idx)
+    {
+      continue;
+    }
+    if model.section_index == selected_section {
+      continue;
+    }
+    if ComponentRole::from_model_type(model.model_type.as_deref()) == selected_role {
+      if let Some(idx) = model.section_index {
+        covered_sections.insert(idx);
+      }
+      siblings.push(UnselectedComponentVariant {
+        role: selected_role,
+        section_index: model.section_index,
+        model_type: model.model_type.clone(),
+        backend_constraint: model.backend_constraint.clone(),
+      });
+    }
+  }
+
+  siblings
+}
+
+fn build_architecture_report(
+  dag: &ContainerDag,
+  active_models: &[&ModelDag],
+  unselected_variants: Vec<UnselectedComponentVariant>,
+) -> ArchitectureReport {
   let llm_metadata = dag.llm_metadata.as_ref().map(|m| ArchLlmMetadataSummary {
     model_type: m.model_type.clone(),
     max_num_tokens: m.max_num_tokens,
@@ -636,8 +903,8 @@ pub fn analyze_architecture(dag: &ContainerDag) -> ArchitectureReport {
   });
 
   let (components, quantization_summary) =
-    build_components_and_quant_summary(&dag.models, &dag.sections);
-  let pipeline_edges = infer_pipeline_edges(&dag.models);
+    build_components_and_quant_summary(active_models, &dag.sections);
+  let pipeline_edges = infer_pipeline_edges(active_models);
   let pipeline = SystemPipeline {
     components,
     edges: pipeline_edges,
@@ -649,21 +916,23 @@ pub fn analyze_architecture(dag: &ContainerDag) -> ArchitectureReport {
     .and_then(|em| em.llm_executor.as_ref())
     .and_then(|le| le.attention_mask_settings.clone());
 
-  let language_model = find_model_by_role(&dag.models, ComponentRole::LanguageModel)
+  let language_model = find_model_by_role(active_models, ComponentRole::LanguageModel)
     .or_else(|| {
-      if dag.models.len() == 1 {
-        dag.models.first()
+      if let [only] = active_models
+        && ComponentRole::from_model_type(only.model_type.as_deref()) == ComponentRole::Unknown
+      {
+        Some(*only)
       } else {
         None
       }
     })
     .and_then(|m| analyze_language_model(m, attention_mask.as_ref()));
 
-  let vision_adapter = find_model_by_role(&dag.models, ComponentRole::VisionAdapter);
-  let vision_encoder = find_model_by_role(&dag.models, ComponentRole::VisionEncoder)
+  let vision_adapter = find_model_by_role(active_models, ComponentRole::VisionAdapter);
+  let vision_encoder = find_model_by_role(active_models, ComponentRole::VisionEncoder)
     .and_then(|m| analyze_vision_encoder(m, vision_adapter));
 
-  let per_layer_embedder = find_model_by_role(&dag.models, ComponentRole::PerLayerEmbedder)
+  let per_layer_embedder = find_model_by_role(active_models, ComponentRole::PerLayerEmbedder)
     .map(analyze_per_layer_embedder);
 
   ArchitectureReport {
@@ -672,6 +941,7 @@ pub fn analyze_architecture(dag: &ContainerDag) -> ArchitectureReport {
     llm_metadata,
     tokenizer: dag.tokenizer.clone(),
     pipeline,
+    unselected_variants,
     language_model,
     vision_encoder,
     per_layer_embedder,
@@ -682,8 +952,7 @@ pub fn analyze_architecture(dag: &ContainerDag) -> ArchitectureReport {
 
 /// Analyzes a standalone TFLite [`ModelDag`] (without an outer `.litertlm` container).
 pub fn analyze_standalone_model(model: &ModelDag) -> ArchitectureReport {
-  let (components, quantization_summary) =
-    build_components_and_quant_summary(std::slice::from_ref(model), &[]);
+  let (components, quantization_summary) = build_components_and_quant_summary(&[model], &[]);
   let is_explicit_vision = ComponentRole::from_model_type(model.model_type.as_deref())
     == ComponentRole::VisionEncoder
     || model.signatures.iter().any(|s| {
@@ -718,6 +987,7 @@ pub fn analyze_standalone_model(model: &ModelDag) -> ArchitectureReport {
       components,
       edges: Vec::new(),
     },
+    unselected_variants: Vec::new(),
     language_model,
     vision_encoder,
     per_layer_embedder: None,
@@ -726,9 +996,10 @@ pub fn analyze_standalone_model(model: &ModelDag) -> ArchitectureReport {
   }
 }
 
-fn find_model_by_role(models: &[ModelDag], role: ComponentRole) -> Option<&ModelDag> {
+fn find_model_by_role<'a>(models: &[&'a ModelDag], role: ComponentRole) -> Option<&'a ModelDag> {
   models
     .iter()
+    .copied()
     .find(|m| ComponentRole::from_model_type(m.model_type.as_deref()) == role)
 }
 
@@ -960,7 +1231,7 @@ fn summarize_model_weights(model: &ModelDag) -> ModelWeightMetrics {
 }
 
 fn build_components_and_quant_summary(
-  models: &[ModelDag],
+  models: &[&ModelDag],
   sections: &[SectionInfo],
 ) -> (Vec<ComponentSummary>, QuantizationSummary) {
   let mut components = Vec::with_capacity(models.len());
@@ -1037,7 +1308,7 @@ fn build_components_and_quant_summary(
   )
 }
 
-fn infer_pipeline_edges(models: &[ModelDag]) -> Vec<PipelineEdge> {
+fn infer_pipeline_edges(models: &[&ModelDag]) -> Vec<PipelineEdge> {
   let mut edges = Vec::new();
   let lm = find_model_by_role(models, ComponentRole::LanguageModel);
   let embedder = find_model_by_role(models, ComponentRole::Embedder);
@@ -6816,5 +7087,307 @@ mod tests {
       .expect("standalone vision encoder");
     assert_eq!(s_vis.num_layers, 2);
     assert_eq!(s_vis.mlp_activation.as_deref(), Some("gelu(exact)"));
+  }
+
+  fn build_minimal_lm_variant(
+    section_index: usize,
+    backend: Option<&str>,
+    hidden: i32,
+  ) -> ModelDag {
+    let mut tensors = Vec::new();
+    let mut add_t =
+      |name: &str, dtype: &str, shape: Vec<i32>, role: TensorRole, storage: TensorStorage| {
+        let idx = tensors.len();
+        tensors.push(mk_tensor(
+          idx, name, dtype, shape, role, None, storage, None,
+        ));
+        idx
+      };
+    let t_in = add_t(
+      "embeddings",
+      "FLOAT32",
+      vec![1, 1, hidden],
+      TensorRole::GraphInput,
+      TensorStorage::None,
+    );
+    let t_out = add_t(
+      "logits",
+      "FLOAT32",
+      vec![1, 1, 1024],
+      TensorRole::GraphOutput,
+      TensorStorage::None,
+    );
+    let w_head = add_t(
+      "lm_head",
+      "FLOAT32",
+      vec![1024, hidden],
+      TensorRole::Constant,
+      TensorStorage::Inline {
+        buffer_index: 1,
+        size_bytes: (1024 * hidden * 4) as u64,
+      },
+    );
+    let ops = vec![mk_op(
+      0,
+      "FULLY_CONNECTED",
+      vec![t_in, w_head],
+      vec![t_out],
+      None,
+      None,
+      None,
+    )];
+    wire_producers_and_consumers(&mut tensors, &ops);
+    ModelDag {
+      section_index: Some(section_index),
+      model_type: Some("tf_lite_prefill_decode".to_owned()),
+      backend_constraint: backend.map(str::to_owned),
+      tflite_version: 3,
+      description: None,
+      metadata: Vec::new(),
+      operator_histogram: BTreeMap::new(),
+      weight_summary: crate::dag::WeightSummary::default(),
+      external_buffer_groups: Vec::new(),
+      signatures: vec![crate::dag::SignatureInfo {
+        signature_key: "decode".to_owned(),
+        subgraph_index: 0,
+        inputs: vec![crate::dag::SignaturePort {
+          name: "embeddings".to_owned(),
+          tensor_index: t_in,
+        }],
+        outputs: vec![crate::dag::SignaturePort {
+          name: "logits".to_owned(),
+          tensor_index: t_out,
+        }],
+      }],
+      subgraph_call_edges: Vec::new(),
+      state_feedback_edges: Vec::new(),
+      subgraphs: vec![SubgraphDag {
+        index: 0,
+        name: Some("decode".to_owned()),
+        signature_keys: vec!["decode".to_owned()],
+        inputs: vec![t_in],
+        outputs: vec![t_out],
+        tensors,
+        operators: ops,
+        edges: Vec::new(),
+      }],
+    }
+  }
+
+  #[test]
+  fn selects_multi_backend_variants_and_surfaces_unselected_sections() {
+    let lm_gpu = build_minimal_lm_variant(2, Some("gpu"), 256);
+    let lm_npu = build_minimal_lm_variant(3, Some("npu"), 512);
+    let shared_embedder = ModelDag {
+      section_index: Some(4),
+      model_type: Some("tf_lite_embedder".to_owned()),
+      backend_constraint: None,
+      tflite_version: 3,
+      description: None,
+      metadata: Vec::new(),
+      operator_histogram: BTreeMap::new(),
+      weight_summary: crate::dag::WeightSummary::default(),
+      external_buffer_groups: Vec::new(),
+      signatures: vec![crate::dag::SignatureInfo {
+        signature_key: "embedder".to_owned(),
+        subgraph_index: 0,
+        inputs: Vec::new(),
+        outputs: vec![crate::dag::SignaturePort {
+          name: "embeddings".to_owned(),
+          tensor_index: 0,
+        }],
+      }],
+      subgraph_call_edges: Vec::new(),
+      state_feedback_edges: Vec::new(),
+      subgraphs: vec![SubgraphDag {
+        index: 0,
+        name: Some("embedder".to_owned()),
+        signature_keys: vec!["embedder".to_owned()],
+        inputs: Vec::new(),
+        outputs: vec![0],
+        tensors: vec![mk_tensor(
+          0,
+          "embeddings",
+          "FLOAT32",
+          vec![1, 1, 512],
+          TensorRole::GraphOutput,
+          None,
+          TensorStorage::None,
+          None,
+        )],
+        operators: Vec::new(),
+        edges: Vec::new(),
+      }],
+    };
+    let mut vit_gpu = build_synthetic_vit_model(Some(5), true);
+    vit_gpu.backend_constraint = Some("gpu".to_owned());
+
+    let mk_sec_info = |idx: usize, mt: &str, backend: Option<&str>| SectionInfo {
+      index: idx,
+      data_type: SectionDataType::TFLiteModel,
+      data_type_code: 3,
+      begin_offset: 0,
+      end_offset: 64,
+      size_bytes: 64,
+      model_type: Some(mt.to_owned()),
+      backend_constraint: backend.map(str::to_owned),
+      sha256: None,
+      attributes: BTreeMap::new(),
+    };
+    let sections = vec![
+      mk_sec_info(2, "tf_lite_prefill_decode", Some("gpu")),
+      mk_sec_info(3, "tf_lite_prefill_decode", Some("npu")),
+      mk_sec_info(4, "tf_lite_embedder", None),
+      mk_sec_info(5, "tf_lite_vision_encoder", Some("gpu")),
+    ];
+
+    let dag = ContainerDag {
+      format_version: FormatVersion {
+        major: 1,
+        minor: 9,
+        patch: 0,
+      },
+      file_size: 200_000,
+      header_end_offset: 512,
+      system_metadata: BTreeMap::new(),
+      sections: sections.clone(),
+      weight_sections: Vec::new(),
+      llm_metadata: None,
+      executor_metadata: None,
+      tokenizer: None,
+      sha256_checks: None,
+      models: vec![lm_gpu, lm_npu.clone(), shared_embedder, vit_gpu],
+    };
+
+    // 1. Default analysis keeps all container components, picks #2 (gpu) for LM,
+    // and surfaces #3 (npu) in unselected_variants instead of silently dropping it.
+    let default_report = analyze_architecture(&dag);
+    assert_eq!(default_report.pipeline.components.len(), 4);
+    assert_eq!(
+      default_report
+        .language_model
+        .as_ref()
+        .and_then(|lm| lm.section_index),
+      Some(2)
+    );
+    assert_eq!(default_report.unselected_variants.len(), 1);
+    assert_eq!(default_report.unselected_variants[0].section_index, Some(3));
+    assert_eq!(
+      default_report.unselected_variants[0]
+        .backend_constraint
+        .as_deref(),
+      Some("npu")
+    );
+
+    // 2. --backend NPU (case-insensitive) selects #3 (npu) + shared #4 (embedder),
+    // excludes GPU-only #2 (LM) and #5 (ViT), and records both in unselected_variants.
+    let npu_report = analyze_architecture_with_options(
+      &dag,
+      &ArchOptions {
+        section_index: None,
+        backend: Some("NPU".to_owned()),
+      },
+    )
+    .expect("npu selection");
+    assert_eq!(npu_report.pipeline.components.len(), 2);
+    assert_eq!(
+      npu_report
+        .language_model
+        .as_ref()
+        .and_then(|lm| lm.section_index),
+      Some(3)
+    );
+    assert!(npu_report.vision_encoder.is_none());
+    let unselected_secs: Vec<Option<usize>> = npu_report
+      .unselected_variants
+      .iter()
+      .map(|v| v.section_index)
+      .collect();
+    assert_eq!(unselected_secs, vec![Some(2), Some(5)]);
+    // Quant summary for NPU slice must exclude GPU LM weights (1024*256*4) and ViT weights.
+    assert_eq!(
+      npu_report.quantization_summary.total_unique_weight_bytes,
+      1024 * 512 * 4
+    );
+
+    // 3. --section 3 on a pre-filtered ContainerDag (only #3 parsed) still surfaces #2 from header sections.
+    let filtered_dag = ContainerDag {
+      models: vec![lm_npu],
+      sections,
+      ..dag.clone()
+    };
+    let sec3_report = analyze_architecture_with_options(
+      &filtered_dag,
+      &ArchOptions {
+        section_index: Some(3),
+        backend: None,
+      },
+    )
+    .expect("section #3 selection");
+    assert_eq!(
+      sec3_report
+        .language_model
+        .as_ref()
+        .and_then(|lm| lm.section_index),
+      Some(3)
+    );
+    assert_eq!(sec3_report.unselected_variants.len(), 1);
+    assert_eq!(sec3_report.unselected_variants[0].section_index, Some(2));
+    assert_eq!(
+      sec3_report.unselected_variants[0]
+        .backend_constraint
+        .as_deref(),
+      Some("gpu")
+    );
+
+    // 4. --section 5 (VisionEncoder) recovers vision_encoder without falling back to language_model.
+    let sec5_report = analyze_architecture_with_options(
+      &dag,
+      &ArchOptions {
+        section_index: Some(5),
+        backend: None,
+      },
+    )
+    .expect("section #5 selection");
+    assert!(sec5_report.language_model.is_none());
+    assert_eq!(
+      sec5_report
+        .vision_encoder
+        .as_ref()
+        .and_then(|v| v.section_index),
+      Some(5)
+    );
+
+    // 5. Validation errors for unknown backend, unknown section, or section/backend mismatch.
+    assert!(
+      analyze_architecture_with_options(
+        &dag,
+        &ArchOptions {
+          section_index: None,
+          backend: Some("tpu".to_owned()),
+        },
+      )
+      .is_err()
+    );
+    assert!(
+      analyze_architecture_with_options(
+        &dag,
+        &ArchOptions {
+          section_index: Some(99),
+          backend: None,
+        },
+      )
+      .is_err()
+    );
+    assert!(
+      analyze_architecture_with_options(
+        &dag,
+        &ArchOptions {
+          section_index: Some(3),
+          backend: Some("gpu".to_owned()),
+        },
+      )
+      .is_err()
+    );
   }
 }

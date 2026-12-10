@@ -1308,6 +1308,7 @@ mod tests {
       }),
       vision_encoder: None,
       per_layer_embedder: None,
+      unselected_variants: Vec::new(),
       quantization_summary: QuantizationSummary::default(),
       config_reconciliation: None,
     };
@@ -1459,6 +1460,7 @@ mod tests {
         estimated_params: 0,
       }),
       per_layer_embedder: None,
+      unselected_variants: Vec::new(),
       quantization_summary: QuantizationSummary::default(),
       config_reconciliation: None,
     };

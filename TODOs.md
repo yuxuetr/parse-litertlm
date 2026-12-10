@@ -43,7 +43,7 @@ Verified against `litert-lm-peek`, `litert-lm describe`, and raw protobuf bytes 
 - [x] **Task 25** *(DONE)*: Fix CI workflow gates and tag-triggered release automation in `.github/workflows/build.yml`
   - Add `tags: ['v*']` trigger so `git-cliff` changelog generation and `softprops/action-gh-release` actually execute on releases
   - Remove unused `cargo-llvm-cov` installation (or wire an actual coverage step), add `typos` and `cargo deny check` gates, and add macOS/Windows build+test matrix coverage for `memmap2`
-- [ ] **Task 26**: Support multi-backend section selection in `arch` (`--section` / `--backend`) and surface unselected same-role variants
+- [x] **Task 26** *(DONE)*: Support multi-backend section selection in `arch` (`--section` / `--backend`) and surface unselected same-role variants
   - Add `--section` and `--backend` filters to `parse-litertlm arch` in `src/main.rs` (matching `inspect`, `dag`, and `dot`)
   - Prevent `find_model_by_role` in `src/arch.rs` from silently dropping additional GPU/NPU/CPU variants of the same `ComponentRole`, surfacing unselected variants in terminal and JSON output with unit tests
 - [ ] **Task 27**: Clean up unused `ParseError::SectionSha256Mismatch` and derive `serde::Deserialize` on public IR types

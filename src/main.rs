@@ -5,7 +5,9 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand, ValueEnum};
 
-use parse_litertlm::arch::{analyze_architecture, analyze_standalone_model};
+use parse_litertlm::arch::{
+  ArchOptions, analyze_architecture, analyze_architecture_with_options, analyze_standalone_model,
+};
 use parse_litertlm::export::{
   self, ArchSummaryOptions, DotOptions, SubgraphSelector, SummaryOptions,
 };
@@ -76,6 +78,12 @@ enum Command {
   Arch {
     /// Path to a .litertlm (or standalone .tflite) file.
     file: PathBuf,
+    /// Only analyze the TFLiteModel at this container section index.
+    #[arg(long)]
+    section: Option<usize>,
+    /// Select TFLiteModel variants matching this backend constraint (e.g. gpu, npu, cpu).
+    #[arg(long)]
+    backend: Option<String>,
     /// Optional local HuggingFace config.json file or model repo directory for cross-verification.
     #[arg(long)]
     config: Option<PathBuf>,
@@ -203,19 +211,34 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
 
     Command::Arch {
       file,
+      section,
+      backend,
       config,
       json,
       compact,
       output,
       all_layers,
     } => {
-      let opts = ParseOptions::default();
       let mut report = if detect_standalone_tflite(&file)? {
-        let model = parse_tflite_file(&file, &opts).map_err(|e| e.to_string())?;
+        if section.is_some() || backend.is_some() {
+          return Err(
+            "--section and --backend are only supported for .litertlm containers".to_owned(),
+          );
+        }
+        let model =
+          parse_tflite_file(&file, &ParseOptions::default()).map_err(|e| e.to_string())?;
         analyze_standalone_model(&model)
       } else {
+        let opts = ParseOptions {
+          section_filter: section,
+          ..ParseOptions::default()
+        };
         let dag = parse_litertlm_file(&file, &opts).map_err(|e| e.to_string())?;
-        analyze_architecture(&dag)
+        let arch_opts = ArchOptions {
+          section_index: section,
+          backend,
+        };
+        analyze_architecture_with_options(&dag, &arch_opts).map_err(|e| e.to_string())?
       };
 
       if let Some(cfg_path) = config.as_deref() {
@@ -252,13 +275,20 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
         if layer.is_some() || op_range.is_some() {
           return Err("--level arch cannot be combined with --layer or --op-range".to_owned());
         }
-        let opts = ParseOptions::default();
+        let opts = ParseOptions {
+          section_filter: section,
+          ..ParseOptions::default()
+        };
         let report = if detect_standalone_tflite(&file)? {
           let model = parse_tflite_file(&file, &opts).map_err(|e| e.to_string())?;
           analyze_standalone_model(&model)
         } else {
           let dag = parse_litertlm_file(&file, &opts).map_err(|e| e.to_string())?;
-          analyze_architecture(&dag)
+          let arch_opts = ArchOptions {
+            section_index: section,
+            backend: None,
+          };
+          analyze_architecture_with_options(&dag, &arch_opts).map_err(|e| e.to_string())?
         };
         let dot = export::architecture_to_dot(&report);
         write_output(output.as_deref(), &dot)?;
@@ -492,6 +522,10 @@ mod tests {
       "parse-litertlm",
       "arch",
       "model.litertlm",
+      "--section",
+      "3",
+      "--backend",
+      "npu",
       "--config",
       "/tmp/hf-repo",
       "--json",
@@ -500,11 +534,15 @@ mod tests {
     .expect("arch cli parse");
     match arch_cli.command {
       Command::Arch {
+        section,
+        backend,
         config,
         json,
         compact,
         ..
       } => {
+        assert_eq!(section, Some(3));
+        assert_eq!(backend.as_deref(), Some("npu"));
         assert_eq!(config.as_deref(), Some(Path::new("/tmp/hf-repo")));
         assert!(json);
         assert!(compact);
