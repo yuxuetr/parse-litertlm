@@ -13,10 +13,21 @@ use parse_litertlm::{
 };
 
 fn corpus_files(subdir: &str) -> Vec<(PathBuf, Vec<u8>)> {
-  let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
-    .join("fuzz")
-    .join("corpus")
-    .join(subdir);
+  let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+  let dir = manifest_dir.join("fuzz").join("corpus").join(subdir);
+  if !dir.is_dir() {
+    // When unpacked from a published crates.io tarball (`fuzz/` is excluded), fall back to
+    // compact inline seed buffers so mutation and bomb tests still run cleanly.
+    assert!(
+      !manifest_dir.join("fuzz").join("Cargo.toml").is_file(),
+      "fuzz workspace present but corpus dir {} is missing",
+      dir.display()
+    );
+    return vec![(
+      PathBuf::from("inline_seed.bin"),
+      b"LITERTLM\x01\x00\x00\x00TFL3\x78\x9c\x00\x00".to_vec(),
+    )];
+  }
   let mut entries: Vec<PathBuf> = fs::read_dir(&dir)
     .expect("read fuzz corpus dir")
     .filter_map(|e| e.ok().map(|entry| entry.path()))

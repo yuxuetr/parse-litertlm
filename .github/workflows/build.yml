@@ -41,6 +41,9 @@ jobs:
       - name: Check dependencies and licenses
         run: cargo deny check
 
+      - name: Verify crates.io packaging
+        run: cargo package --locked
+
   test:
     strategy:
       fail-fast: false
@@ -62,8 +65,81 @@ jobs:
       - name: Execute rust tests
         run: cargo nextest run --all-features
 
-  release:
+  build-release-artifacts:
     needs: [lint, test]
+    if: startsWith(github.ref, 'refs/tags/v')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            os: macos-latest
+            archive: tar.gz
+            bin: parse-litertlm
+          - target: x86_64-apple-darwin
+            os: macos-latest
+            archive: tar.gz
+            bin: parse-litertlm
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-latest
+            archive: tar.gz
+            bin: parse-litertlm
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-24.04-arm
+            archive: tar.gz
+            bin: parse-litertlm
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+            archive: zip
+            bin: parse-litertlm.exe
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Setup Rust (${{ matrix.target }})
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Build release binary
+        run: cargo build --release --locked --target ${{ matrix.target }}
+
+      - name: Package tar.gz archive (Unix)
+        if: matrix.archive == 'tar.gz'
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          PKG="parse-litertlm-${TAG}-${{ matrix.target }}"
+          mkdir -p "dist/${PKG}"
+          cp "target/${{ matrix.target }}/release/${{ matrix.bin }}" "dist/${PKG}/"
+          cp README.md LICENSE "dist/${PKG}/"
+          tar -C dist -czf "dist/${PKG}.tar.gz" "${PKG}"
+          rm -rf "dist/${PKG}"
+
+      - name: Package zip archive (Windows)
+        if: matrix.archive == 'zip'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $Tag = $env:GITHUB_REF_NAME
+          $Pkg = "parse-litertlm-$Tag-${{ matrix.target }}"
+          New-Item -ItemType Directory -Force -Path "dist/$Pkg" | Out-Null
+          Copy-Item "target/${{ matrix.target }}/release/${{ matrix.bin }}" "dist/$Pkg/"
+          Copy-Item "README.md", "LICENSE" "dist/$Pkg/"
+          Compress-Archive -Path "dist/$Pkg/*" -DestinationPath "dist/$Pkg.zip" -Force
+          Remove-Item -Recurse -Force "dist/$Pkg"
+
+      - name: Upload release archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.target }}
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+
+  release:
+    needs: [lint, test, build-release-artifacts]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
@@ -72,6 +148,21 @@ jobs:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
+
+      - name: Download release archives
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: dist
+
+      - name: Generate SHA-256 checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd dist
+          sha256sum *.tar.gz *.zip | sort -k2 > SHA256SUMS.txt
+          cat SHA256SUMS.txt
 
       - name: Generate a changelog
         uses: orhun/git-cliff-action@v4
@@ -86,3 +177,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           body: ${{ steps.git-cliff.outputs.content }}
+          files: |
+            dist/*.tar.gz
+            dist/*.zip
+            dist/SHA256SUMS.txt

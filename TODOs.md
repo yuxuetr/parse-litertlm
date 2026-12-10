@@ -78,7 +78,7 @@ Verified against `litert-lm-peek`, `litert-lm describe`, and raw protobuf bytes 
   - Add `audio_config` parsing and tri-state reconciliation in `src/hf_config.rs` with synthetic regression tests
 - [x] **Task 35** *(DONE)*: Add `cargo-fuzz` targets and adversarial binary corpus for parser hardening
   - Fuzz `parse_litertlm_bytes`, `parse_tflite_bytes`, `decode_hf_tokenizer_zlib`, and `decode_sp_tokenizer` to guard against panics, integer overflows, and memory-amplification bombs on untrusted inputs
-- [ ] **Task 36**: Publish cross-platform prebuilt release artifacts and verify `crates.io` packaging
+- [x] **Task 36** *(DONE)*: Publish cross-platform prebuilt release artifacts and verify `crates.io` packaging
   - Build and attach macOS (arm64/x64), Linux (x64/arm64), and Windows (x64) release archives with SHA-256 checksums in `.github/workflows/build.yml`
   - Verify `cargo package --list` excludes unnecessary large assets and passes clean dry-run packaging
 

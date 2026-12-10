@@ -8,6 +8,22 @@ readme = "README.md"
 repository = "https://github.com/yuxuetr/parse-litertlm"
 keywords = ["litert", "tflite", "llm", "flatbuffers", "quantization"]
 categories = ["command-line-utilities", "parser-implementations", "science"]
+exclude = [
+  ".editorconfig",
+  ".github/*",
+  ".pre-commit-config.yaml",
+  ".rustfmt.toml",
+  "CHANGELOG.md",
+  "README_CN.md",
+  "TODOs.md",
+  "_typos.toml",
+  "cliff.toml",
+  "deny.toml",
+  "docs/*",
+  "fuzz/*",
+  "schemas/*",
+  "scripts/*",
+]
 
 [dependencies]
 clap = { version = "4.5", features = ["derive"] }
