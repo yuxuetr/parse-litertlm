@@ -14,16 +14,13 @@
 
 ## 架构总览
 
-```mermaid
-flowchart TD
-  File[".litertlm / .tflite 二进制文件 (只读 mmap)"] --> Container["Layer 1: 容器与元数据层\n32B 头部 · Section 目录 · VData · SHA-256\nLlmMetadataProto · ExecutorMetadataProto\nHF_Tokenizer_Zlib / SP_Tokenizer"]
-  Container --> Model["Layer 2: 模型图层\nModel.metadata · SignatureDefs · 状态反馈回路\nExternalBufferGroups · 去重权重统计\n跨子图调用关系图"]
-  Model --> Subgraph["Layer 3: 子图数据流 DAG 层\n全部 80 个非空 BuiltinOptions / BuiltinOptions2\nFlexBuffers 自定义/复合算子属性\n量化 / 稀疏 / Variant / 极小内联控制常量"]
-  Subgraph --> Arch["Layer 4: 语义网络架构还原\n多组件系统流水线 · 残差主干追踪 · 层排布折叠\nGDN / QSA / SWA / KV-Shared / MoE / PLE / ViT\n量化与参数量精准审计"]
-  HfCfg["可选本地 HF config.json"] --> Reconcile["三态交叉对账\nMatch · Divergence · ConfigOnly · BinaryOnly"]
-  Arch --> Reconcile
-  Reconcile --> Outputs["CLI 与 Rust 库输出\ninspect · arch (--json) · dag (JSON) · dot (Graphviz)"]
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/arch-zh.dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/arch-zh.light.svg">
+  <img alt="Rust parse-litertlm 0.1.0 零拷贝二进制解析与网络架构还原架构图：自上而下涵盖只读 mmap 输入（.litertlm 模型包、独立 .tflite、可选本地 HF config.json）、Layer 1 容器与元数据解码（container.rs、proto.rs、tokenizer.rs）、Layer 2 模型图（ModelDag、状态反馈回路与跨子图调用、物理权重去重）、Layer 3 子图数据流 DAG（全部 80 个非空 BuiltinOptions/BuiltinOptions2、FlexBuffers 自定义与复合属性、张量量化/稀疏/极小内联控制常量）、Layer 4 语义级网络架构还原（残差主干、GDN/QSA/SWA/KV-Shared/MoE/PLE/ViT、量化参数审计与离线三态 HF 对账），输出 inspect、dag、dot 与 arch。" src="docs/assets/arch-zh.light.svg" width="100%">
+</picture>
+
+*图：`parse-litertlm` 0.1.0 零拷贝二进制解析与架构还原架构图（只读映射输入 → 容器与元数据 → 模型图 → 子图 DAG → 语义架构还原与对账 → CLI 与库输出）。*
 
 ---
 

@@ -14,16 +14,13 @@ Modern on-device `.litertlm` bundles can exceed **27 GiB** across multiple `TFLi
 
 ## Architecture Overview
 
-```mermaid
-flowchart TD
-  File[".litertlm / .tflite Binary (read-only mmap)"] --> Container["Layer 1: Container & Metadata\n32B Header · Sections · VData · SHA-256\nLlmMetadataProto · ExecutorMetadataProto\nHF_Tokenizer_Zlib / SP_Tokenizer"]
-  Container --> Model["Layer 2: Model Graph\nModel.metadata · SignatureDefs · State Feedback Loops\nExternalBufferGroups · Deduplicated Weights\nCross-Subgraph Call Graph"]
-  Model --> Subgraph["Layer 3: Subgraph Dataflow DAG\nAll 80 Non-Empty BuiltinOptions / BuiltinOptions2\nFlexBuffers Custom & Composite Attrs\nQuantization / Sparsity / Variant / Tiny Control Constants"]
-  Subgraph --> Arch["Layer 4: Semantic Architecture Recovery\nSystem Pipeline · Residual Spine · Layer Schedule\nGDN / QSA / SWA / KV-Shared / MoE / PLE / ViT\nQuantization & Parameter Audit"]
-  HfCfg["Optional Local HF config.json"] --> Reconcile["Tri-State Reconciliation\nMatch · Divergence · ConfigOnly · BinaryOnly"]
-  Arch --> Reconcile
-  Reconcile --> Outputs["CLI & Library Outputs\ninspect · arch (--json) · dag (JSON) · dot (Graphviz)"]
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/arch.dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/arch.light.svg">
+  <img alt="Rust parse-litertlm 0.1.0 zero-copy binary parser and neural architecture recovery architecture diagram: read-only mmap inputs (.litertlm bundle, standalone .tflite, optional local HF config.json) flow through Layer 1 Container, Protobuf, and Tokenizer decoders, Layer 2 ModelDag (SignatureDefs, state feedback loops, call graph, deduplicated weights), Layer 3 SubgraphDag (all 80 non-empty BuiltinOptions/BuiltinOptions2, FlexBuffers custom/composite attrs, tensor quantization, sparsity, and tiny inline control constants), Layer 4 semantic architecture recovery (residual spine, GDN/QSA/SWA/KV-Shared/MoE/PLE/ViT, quantization audit, and offline tri-state HF config reconciliation), to CLI and Rust library outputs (inspect, dag, dot, arch)." src="docs/assets/arch.light.svg" width="100%">
+</picture>
+
+*Figure: `parse-litertlm` 0.1.0 Architecture Diagram (Zero-Copy `mmap` → Layer 1 Container → Layer 2 Model Graph → Layer 3 Subgraph DAG → Layer 4 Semantic Arch & HF Diff → CLI / Library Outputs).*
 
 ---
 
