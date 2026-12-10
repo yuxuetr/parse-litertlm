@@ -2,8 +2,8 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt::Write as _;
 
 use crate::arch::{
-  ArchitectureReport, FfnBlock, FfnKind, InterLayerKind, MixerBlock, MixerKind, NormPlacement,
-  ResidualStreamKind, TransformerLayerArch,
+  ArchitectureReport, FfnBlock, FfnKind, InterLayerKind, MemoryFootprintEstimate, MixerBlock,
+  MixerKind, NormPlacement, ResidualStreamKind, TransformerLayerArch,
 };
 use crate::container::{MetadataValue, Sha256CheckStatus};
 use crate::dag::{
@@ -1588,6 +1588,11 @@ pub fn format_architecture_report(
     );
   }
 
+  // Static On-Device Memory Footprint Estimate
+  if let Some(mem) = &report.memory_estimate {
+    format_memory_footprint_block(&mut out, mem);
+  }
+
   // HF Config Reconciliation
   if let Some(rec) = &report.config_reconciliation {
     let _ = writeln!(
@@ -1623,6 +1628,194 @@ pub fn format_architecture_report(
   }
 
   out
+}
+
+fn format_memory_footprint_block(out: &mut String, mem: &MemoryFootprintEstimate) {
+  let _ = writeln!(
+    out,
+    "\nStatic On-Device Memory Footprint Estimate (weights + state + decode activation peak):"
+  );
+  if mem.component_weights.len() > 1 {
+    let breakdown: Vec<String> = mem
+      .component_weights
+      .iter()
+      .map(|c| {
+        format!(
+          "{}: {}",
+          c.model_type.as_deref().unwrap_or("model"),
+          format_bytes(c.weight_bytes)
+        )
+      })
+      .collect();
+    let _ = writeln!(
+      out,
+      "  Weights Residency: {} ({})",
+      format_bytes(mem.weights_total_bytes),
+      breakdown.join(", "),
+    );
+  } else {
+    let _ = writeln!(
+      out,
+      "  Weights Residency: {}",
+      format_bytes(mem.weights_total_bytes),
+    );
+  }
+
+  if let Some(st) = &mem.state_summary {
+    let dtype_label = if st.state_dtypes.is_empty() {
+      String::new()
+    } else {
+      format!(" ({})", st.state_dtypes.join(", "))
+    };
+    let mut parts = Vec::new();
+    if st.global_kv_buffers > 0 {
+      parts.push(format!(
+        "Global KV: {} bufs ({}/tok)",
+        st.global_kv_buffers,
+        format_bytes(st.global_kv_bytes_per_token),
+      ));
+    }
+    if st.swa_kv_buffers > 0 {
+      parts.push(format!(
+        "SWA Ring (fixed-cap): {} bufs ({})",
+        st.swa_kv_buffers,
+        format_bytes(st.swa_fixed_cap_bytes),
+      ));
+    }
+    if st.kv_shared_layers > 0 {
+      parts.push(format!(
+        "KV-Shared: {} layers (0 B extra)",
+        st.kv_shared_layers
+      ));
+    }
+    if st.recurrent_state_buffers > 0 {
+      parts.push(format!(
+        "Recurrent/GDN (constant): {} bufs ({})",
+        st.recurrent_state_buffers,
+        format_bytes(st.recurrent_state_bytes),
+      ));
+    }
+    if st.other_state_buffers > 0 {
+      let mut desc = format!("Other State: {} bufs", st.other_state_buffers);
+      if st.other_state_constant_bytes > 0 {
+        let _ = write!(
+          &mut desc,
+          " ({})",
+          format_bytes(st.other_state_constant_bytes)
+        );
+      }
+      if st.other_state_bytes_per_token > 0 {
+        let _ = write!(
+          &mut desc,
+          " (+{}/tok)",
+          format_bytes(st.other_state_bytes_per_token)
+        );
+      }
+      parts.push(desc);
+    }
+    if !parts.is_empty() {
+      let _ = writeln!(out, "  State Buffers{dtype_label}: {}", parts.join(" | "));
+    }
+  }
+
+  if let Some(peak) = &mem.decode_activation_peak {
+    let op_note = match (peak.peak_op_index, peak.peak_op_name.as_deref()) {
+      (Some(idx), Some(name)) => format!(" at op #{idx} {name}"),
+      _ => String::new(),
+    };
+    let largest_note = if peak.largest_tensor_bytes > 0 {
+      format!(
+        "; largest: {} {:?} {} = {}",
+        peak.largest_tensor_name.as_deref().unwrap_or("tensor"),
+        peak.largest_tensor_shape,
+        peak.largest_tensor_dtype.as_deref().unwrap_or("-"),
+        format_bytes(peak.largest_tensor_bytes),
+      )
+    } else {
+      String::new()
+    };
+    let dyn_note = if peak.dynamic_tensors_skipped > 0 {
+      format!("; {} dynamic tensors skipped", peak.dynamic_tensors_skipped)
+    } else {
+      String::new()
+    };
+    let _ = writeln!(
+      out,
+      "  Decode Activation Peak (sig='{}' -> sg#{}, top-level liveness): {} ({} live tensors{op_note}{largest_note}{dyn_note})",
+      peak.signature,
+      peak.subgraph_index,
+      format_bytes(peak.peak_bytes),
+      peak.peak_live_tensors,
+    );
+  }
+
+  if !mem.context_estimates.is_empty() {
+    let show_swa = mem.context_estimates.iter().any(|p| p.swa_kv_bytes > 0);
+    let show_rec = mem
+      .context_estimates
+      .iter()
+      .any(|p| p.recurrent_state_bytes > 0);
+    let show_other = mem
+      .context_estimates
+      .iter()
+      .any(|p| p.other_state_bytes > 0);
+    let _ = writeln!(out, "  Context-Parameterized Total Footprint:");
+    let mut header = format!("    {:<14} {:<18} {:>11}", "Context", "Labels", "Global KV");
+    if show_swa {
+      let _ = write!(&mut header, " {:>11}", "SWA Ring");
+    }
+    if show_rec {
+      let _ = write!(&mut header, " {:>11}", "Recurrent");
+    }
+    if show_other {
+      let _ = write!(&mut header, " {:>11}", "Other");
+    }
+    let _ = write!(&mut header, " {:>12} {:>12}", "Total State", "Total Est.");
+    let _ = writeln!(out, "{header}");
+
+    for pt in &mem.context_estimates {
+      let ctx_str = format_ctx_tokens(pt.context_length);
+      let labels = if pt.labels.is_empty() {
+        "-".to_owned()
+      } else {
+        pt.labels.join(",")
+      };
+      let mut row = format!(
+        "    {:<14} {:<18} {:>11}",
+        ctx_str,
+        labels,
+        format_bytes(pt.global_kv_bytes),
+      );
+      if show_swa {
+        let _ = write!(&mut row, " {:>11}", format_bytes(pt.swa_kv_bytes));
+      }
+      if show_rec {
+        let _ = write!(&mut row, " {:>11}", format_bytes(pt.recurrent_state_bytes));
+      }
+      if show_other {
+        let _ = write!(&mut row, " {:>11}", format_bytes(pt.other_state_bytes));
+      }
+      let _ = write!(
+        &mut row,
+        " {:>12} {:>12}",
+        format_bytes(pt.total_state_bytes),
+        format_bytes(pt.total_estimated_bytes),
+      );
+      let _ = writeln!(out, "{row}");
+    }
+  }
+  let _ = writeln!(
+    out,
+    "  Note: Static lower-bound estimate (excludes runtime/driver scratchpad and internal unfused composite temporaries)."
+  );
+}
+
+fn format_ctx_tokens(ctx: usize) -> String {
+  if ctx >= 1024 && ctx.is_multiple_of(1024) {
+    format!("{}K ({ctx})", ctx / 1024)
+  } else {
+    ctx.to_string()
+  }
 }
 
 fn write_layer_detail_line(out: &mut String, layer: &TransformerLayerArch) {
@@ -3089,6 +3282,7 @@ mod tests {
       vision_encoder: None,
       per_layer_embedder: None,
       quantization_summary: crate::arch::QuantizationSummary::default(),
+      memory_estimate: None,
       config_reconciliation: None,
     };
     let arch_txt = format_architecture_report(&arch_with_sampler, &ArchSummaryOptions::default());
@@ -3296,6 +3490,7 @@ mod tests {
       per_layer_embedder: None,
       unselected_variants: Vec::new(),
       quantization_summary: crate::arch::QuantizationSummary::default(),
+      memory_estimate: None,
       config_reconciliation: None,
     };
 
@@ -3372,6 +3567,64 @@ mod tests {
       vision_encoder: None,
       per_layer_embedder: None,
       quantization_summary: crate::arch::QuantizationSummary::default(),
+      memory_estimate: Some(MemoryFootprintEstimate {
+        weights_total_bytes: 2 * 1024 * 1024,
+        component_weights: vec![crate::arch::ComponentMemoryEntry {
+          section_index: Some(3),
+          model_type: Some("tf_lite_prefill_decode".to_owned()),
+          role: crate::arch::ComponentRole::LanguageModel,
+          backend_constraint: Some("npu".to_owned()),
+          weight_bytes: 2 * 1024 * 1024,
+        }],
+        state_summary: Some(crate::arch::StateMemorySummary {
+          global_kv_buffers: 2,
+          global_kv_bytes_per_token: 1024,
+          swa_kv_buffers: 2,
+          swa_fixed_cap_bytes: 512 * 1024,
+          kv_shared_layers: 4,
+          recurrent_state_buffers: 1,
+          recurrent_state_bytes: 256 * 1024,
+          other_state_buffers: 0,
+          other_state_constant_bytes: 0,
+          other_state_bytes_per_token: 0,
+          state_dtypes: vec!["FLOAT16".to_owned()],
+        }),
+        context_estimates: vec![
+          crate::arch::ContextMemoryPoint {
+            context_length: 4096,
+            labels: vec!["default_ctx".to_owned()],
+            global_kv_bytes: 4 * 1024 * 1024,
+            swa_kv_bytes: 512 * 1024,
+            recurrent_state_bytes: 256 * 1024,
+            other_state_bytes: 0,
+            total_state_bytes: 4 * 1024 * 1024 + 768 * 1024,
+            total_estimated_bytes: 6 * 1024 * 1024 + 768 * 1024 + 128 * 1024,
+          },
+          crate::arch::ContextMemoryPoint {
+            context_length: 32_768,
+            labels: vec!["max_ctx".to_owned()],
+            global_kv_bytes: 32 * 1024 * 1024,
+            swa_kv_bytes: 512 * 1024,
+            recurrent_state_bytes: 256 * 1024,
+            other_state_bytes: 0,
+            total_state_bytes: 32 * 1024 * 1024 + 768 * 1024,
+            total_estimated_bytes: 34 * 1024 * 1024 + 768 * 1024 + 128 * 1024,
+          },
+        ],
+        decode_activation_peak: Some(crate::arch::ActivationPeakEstimate {
+          subgraph_index: 0,
+          signature: "decode".to_owned(),
+          peak_bytes: 128 * 1024,
+          peak_live_tensors: 4,
+          peak_op_index: Some(12),
+          peak_op_name: Some("FULLY_CONNECTED".to_owned()),
+          largest_tensor_name: Some("logits".to_owned()),
+          largest_tensor_shape: vec![1, 1, 16_384],
+          largest_tensor_dtype: Some("FLOAT32".to_owned()),
+          largest_tensor_bytes: 64 * 1024,
+          dynamic_tensors_skipped: 0,
+        }),
+      }),
       config_reconciliation: None,
     };
 
@@ -3381,6 +3634,16 @@ mod tests {
     assert!(txt.contains(
       "Language Model Backbone (Section #3 | backend=npu | sig='decode' -> sg#0, 2 layers):"
     ));
+    assert!(txt.contains("Static On-Device Memory Footprint Estimate"));
+    assert!(txt.contains("Global KV: 2 bufs (1.0 KiB/tok)"));
+    assert!(txt.contains("SWA Ring (fixed-cap): 2 bufs (512.0 KiB)"));
+    assert!(txt.contains("KV-Shared: 4 layers (0 B extra)"));
+    assert!(txt.contains("Recurrent/GDN (constant): 1 bufs (256.0 KiB)"));
+    assert!(
+      txt.contains("Decode Activation Peak (sig='decode' -> sg#0, top-level liveness): 128.0 KiB")
+    );
+    assert!(txt.contains("4K (4096)"));
+    assert!(txt.contains("32K (32768)"));
 
     let json_val: serde_json::Value = serde_json::to_value(&report).expect("arch json");
     assert_eq!(

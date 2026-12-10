@@ -10,8 +10,9 @@ use crate::dag::{
 use crate::error::ParseError;
 use crate::hf_config::ConfigReconciliation;
 use crate::proto::{
-  AttentionMaskSettingsInfo, ChannelInfo, LegacyToolCallInfo, MultimodalPreprocessorInfo,
-  PromptTemplatesInfo, SamplerParamsInfo, StateBufferType, TokenSpec, ToolCallConfigInfo,
+  AttentionMaskSettingsInfo, ChannelInfo, ExecutorMetadataInfo, LegacyToolCallInfo,
+  MultimodalPreprocessorInfo, PromptTemplatesInfo, SamplerParamsInfo, StateBufferType, TokenSpec,
+  ToolCallConfigInfo,
 };
 use crate::tokenizer::TokenizerInfo;
 
@@ -56,6 +57,8 @@ pub struct ArchitectureReport {
   #[serde(skip_serializing_if = "Option::is_none")]
   pub per_layer_embedder: Option<PerLayerEmbedderArch>,
   pub quantization_summary: QuantizationSummary,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub memory_estimate: Option<MemoryFootprintEstimate>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub config_reconciliation: Option<ConfigReconciliation>,
 }
@@ -196,6 +199,97 @@ pub struct QuantizationSummary {
 
 fn is_zero_usize(v: &usize) -> bool {
   *v == 0
+}
+
+fn is_zero_u64(v: &u64) -> bool {
+  *v == 0
+}
+
+/// Per-component static weight residency entry in [`MemoryFootprintEstimate`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ComponentMemoryEntry {
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub section_index: Option<usize>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub model_type: Option<String>,
+  pub role: ComponentRole,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub backend_constraint: Option<String>,
+  pub weight_bytes: u64,
+}
+
+/// Breakdown of persistent stateful cache and recurrent buffers on the canonical `decode` subgraph.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StateMemorySummary {
+  pub global_kv_buffers: usize,
+  pub global_kv_bytes_per_token: u64,
+  pub swa_kv_buffers: usize,
+  pub swa_fixed_cap_bytes: u64,
+  pub kv_shared_layers: usize,
+  pub recurrent_state_buffers: usize,
+  pub recurrent_state_bytes: u64,
+  #[serde(default, skip_serializing_if = "is_zero_usize")]
+  pub other_state_buffers: usize,
+  #[serde(default, skip_serializing_if = "is_zero_u64")]
+  pub other_state_constant_bytes: u64,
+  #[serde(default, skip_serializing_if = "is_zero_u64")]
+  pub other_state_bytes_per_token: u64,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub state_dtypes: Vec<String>,
+}
+
+/// Context-parameterized static memory footprint point (weights + state + decode activation peak).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContextMemoryPoint {
+  pub context_length: usize,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub labels: Vec<String>,
+  pub global_kv_bytes: u64,
+  pub swa_kv_bytes: u64,
+  pub recurrent_state_bytes: u64,
+  #[serde(default, skip_serializing_if = "is_zero_u64")]
+  pub other_state_bytes: u64,
+  pub total_state_bytes: u64,
+  pub total_estimated_bytes: u64,
+}
+
+/// Top-level liveness-based peak ephemeral activation estimate on the canonical `decode` subgraph.
+///
+/// Assumes fused execution of `STABLEHLO_COMPOSITE` / `CUSTOM` operators and excludes persistent
+/// weight tensors, persistent state buffers, and in-place state update aliases.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActivationPeakEstimate {
+  pub subgraph_index: usize,
+  pub signature: String,
+  pub peak_bytes: u64,
+  pub peak_live_tensors: usize,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub peak_op_index: Option<usize>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub peak_op_name: Option<String>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub largest_tensor_name: Option<String>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub largest_tensor_shape: Vec<i32>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub largest_tensor_dtype: Option<String>,
+  pub largest_tensor_bytes: u64,
+  #[serde(default, skip_serializing_if = "is_zero_usize")]
+  pub dynamic_tensors_skipped: usize,
+}
+
+/// Static on-device memory footprint estimate (weights + context-parameterized state + decode activation peak).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemoryFootprintEstimate {
+  pub weights_total_bytes: u64,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub component_weights: Vec<ComponentMemoryEntry>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub state_summary: Option<StateMemorySummary>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub context_estimates: Vec<ContextMemoryPoint>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub decode_activation_peak: Option<ActivationPeakEstimate>,
 }
 
 /// Recovered backbone architecture of the primary language model (`tf_lite_prefill_decode`).
@@ -916,17 +1010,16 @@ fn build_architecture_report(
     .and_then(|em| em.llm_executor.as_ref())
     .and_then(|le| le.attention_mask_settings.clone());
 
-  let language_model = find_model_by_role(active_models, ComponentRole::LanguageModel)
-    .or_else(|| {
-      if let [only] = active_models
-        && ComponentRole::from_model_type(only.model_type.as_deref()) == ComponentRole::Unknown
-      {
-        Some(*only)
-      } else {
-        None
-      }
-    })
-    .and_then(|m| analyze_language_model(m, attention_mask.as_ref()));
+  let lm_model = find_model_by_role(active_models, ComponentRole::LanguageModel).or_else(|| {
+    if let [only] = active_models
+      && ComponentRole::from_model_type(only.model_type.as_deref()) == ComponentRole::Unknown
+    {
+      Some(*only)
+    } else {
+      None
+    }
+  });
+  let language_model = lm_model.and_then(|m| analyze_language_model(m, attention_mask.as_ref()));
 
   let vision_adapter = find_model_by_role(active_models, ComponentRole::VisionAdapter);
   let vision_encoder = find_model_by_role(active_models, ComponentRole::VisionEncoder)
@@ -934,6 +1027,15 @@ fn build_architecture_report(
 
   let per_layer_embedder = find_model_by_role(active_models, ComponentRole::PerLayerEmbedder)
     .map(analyze_per_layer_embedder);
+
+  let memory_estimate = estimate_memory_footprint(
+    &pipeline.components,
+    &quantization_summary,
+    lm_model,
+    language_model.as_ref(),
+    llm_metadata.as_ref(),
+    dag.executor_metadata.as_ref(),
+  );
 
   ArchitectureReport {
     format_version: dag.format_version,
@@ -946,6 +1048,7 @@ fn build_architecture_report(
     vision_encoder,
     per_layer_embedder,
     quantization_summary,
+    memory_estimate,
     config_reconciliation: None,
   }
 }
@@ -974,6 +1077,15 @@ pub fn analyze_standalone_model(model: &ModelDag) -> ArchitectureReport {
     (lm, vis)
   };
 
+  let memory_estimate = estimate_memory_footprint(
+    &components,
+    &quantization_summary,
+    language_model.as_ref().map(|_| model),
+    language_model.as_ref(),
+    None,
+    None,
+  );
+
   ArchitectureReport {
     format_version: FormatVersion {
       major: 0,
@@ -992,6 +1104,7 @@ pub fn analyze_standalone_model(model: &ModelDag) -> ArchitectureReport {
     vision_encoder,
     per_layer_embedder: None,
     quantization_summary,
+    memory_estimate,
     config_reconciliation: None,
   }
 }
@@ -4176,6 +4289,648 @@ fn collect_unique_sorted(iter: impl Iterator<Item = usize>) -> Vec<usize> {
 }
 
 // ---------------------------------------------------------------------------
+// Static On-Device Memory Footprint Estimation
+// ---------------------------------------------------------------------------
+
+fn dtype_bits(dtype: &str) -> Option<u64> {
+  match dtype {
+    "INT2" => Some(2),
+    "INT4" | "UINT4" => Some(4),
+    "INT8" | "UINT8" | "BOOL" | "FLOAT8_E4M3FN" | "FLOAT8_E5M2" => Some(8),
+    "FLOAT16" | "BFLOAT16" | "INT16" | "UINT16" => Some(16),
+    "FLOAT32" | "INT32" | "UINT32" => Some(32),
+    "FLOAT64" | "INT64" | "UINT64" | "COMPLEX64" => Some(64),
+    "COMPLEX128" => Some(128),
+    _ => None,
+  }
+}
+
+fn tensor_static_bytes(tensor: &TensorNode) -> Option<u64> {
+  let bits = dtype_bits(&tensor.dtype)?;
+  if tensor.shape.is_empty() {
+    return tensor.has_rank.then(|| bits.div_ceil(8));
+  }
+  let mut elems: u64 = 1;
+  for &d in &tensor.shape {
+    if d <= 0 {
+      return None;
+    }
+    elems = elems.saturating_mul(d as u64);
+  }
+  Some(elems.saturating_mul(bits).div_ceil(8))
+}
+
+fn tensor_bits_per_token_along_axis(tensor: &TensorNode, axis: usize) -> Option<u64> {
+  let bits = dtype_bits(&tensor.dtype)?;
+  if axis >= tensor.shape.len() {
+    return None;
+  }
+  let mut elems_per_tok: u64 = 1;
+  for (i, &d) in tensor.shape.iter().enumerate() {
+    if i == axis {
+      continue;
+    }
+    if d <= 0 {
+      return None;
+    }
+    elems_per_tok = elems_per_tok.saturating_mul(d as u64);
+  }
+  Some(elems_per_tok.saturating_mul(bits))
+}
+
+fn resolve_axis_index(rank: usize, raw_axis: i32) -> Option<usize> {
+  if rank == 0 {
+    return None;
+  }
+  if raw_axis >= 0 {
+    let ax = usize::try_from(raw_axis).ok()?;
+    (ax < rank).then_some(ax)
+  } else {
+    let neg = usize::try_from(raw_axis.unsigned_abs()).ok()?;
+    rank.checked_sub(neg)
+  }
+}
+
+fn infer_kv_sequence_axis(tensor: &TensorNode, max_ctx_hint: Option<usize>) -> Option<usize> {
+  if tensor.shape.len() < 2 {
+    return None;
+  }
+  if let Some(hint) = max_ctx_hint
+    && let Ok(hint_i32) = i32::try_from(hint)
+    && let Some((ax, _)) = tensor
+      .shape
+      .iter()
+      .enumerate()
+      .skip(1)
+      .find(|&(_, &d)| d == hint_i32)
+  {
+    return Some(ax);
+  }
+  // Standard 4D KV cache layouts: [B, H, T, D] or [B, H, D, T] where T is larger than D.
+  if tensor.shape.len() == 4 {
+    let d2 = tensor.shape[2];
+    let d3 = tensor.shape[3];
+    if d2 > 0 && d3 > 0 && d2 != d3 {
+      return Some(if d2 > d3 { 2 } else { 3 });
+    }
+  }
+  // Fallback: largest positive dimension after batch axis 0.
+  tensor
+    .shape
+    .iter()
+    .enumerate()
+    .skip(1)
+    .filter(|&(_, &d)| d > 1)
+    .max_by_key(|&(_, &d)| d)
+    .map(|(ax, _)| ax)
+}
+
+fn classify_untyped_state_tensor(
+  tensor: &TensorNode,
+  port_name: Option<&str>,
+  known_recurrent_names: &HashSet<&str>,
+  known_local_names: &HashSet<&str>,
+  known_global_names: &HashSet<&str>,
+) -> StateBufferType {
+  for candidate in port_name.into_iter().chain(tensor.name.as_deref()) {
+    if known_recurrent_names.contains(candidate) {
+      return StateBufferType::LinearAttention;
+    }
+    if known_local_names.contains(candidate) {
+      return StateBufferType::LocalKeyCache;
+    }
+    if known_global_names.contains(candidate) {
+      return StateBufferType::GlobalKeyCache;
+    }
+    let lower = candidate.to_ascii_lowercase();
+    if lower.contains("conv")
+      || lower.contains("gdn")
+      || lower.contains("delta")
+      || lower.contains("ple_")
+      || lower.contains("recurrent")
+      || lower.contains("linear_attn")
+    {
+      return StateBufferType::LinearAttention;
+    }
+    if lower.contains("local") || lower.contains("swa") || lower.contains("sliding") {
+      return StateBufferType::LocalKeyCache;
+    }
+    if lower.contains("kv_cache_k") || lower.contains("k_cache") {
+      return StateBufferType::GlobalKeyCache;
+    }
+    if lower.contains("kv_cache_v") || lower.contains("v_cache") {
+      return StateBufferType::GlobalValueCache;
+    }
+  }
+  StateBufferType::Unspecified
+}
+
+fn resolve_context_lengths(
+  lm: &LanguageModelArch,
+  llm_metadata: Option<&ArchLlmMetadataSummary>,
+  executor_metadata: Option<&ExecutorMetadataInfo>,
+) -> Vec<(usize, Vec<String>)> {
+  let default_ctx = llm_metadata
+    .and_then(|m| m.max_num_tokens)
+    .and_then(|v| usize::try_from(v).ok())
+    .filter(|&v| v > 0);
+  let max_ctx = lm
+    .dimensions
+    .max_context_length
+    .filter(|&v| v > 0)
+    .or_else(|| {
+      executor_metadata
+        .and_then(|e| e.llm_executor.as_ref())
+        .and_then(|le| le.max_history_size)
+        .and_then(|v| usize::try_from(v).ok())
+        .filter(|&v| v > 0)
+    });
+
+  let mut points: BTreeMap<usize, Vec<String>> = BTreeMap::new();
+  for standard_ctx in [4_096usize, 32_768usize] {
+    if max_ctx.is_none_or(|cap| standard_ctx <= cap) {
+      points.entry(standard_ctx).or_default();
+    }
+  }
+  if let Some(d) = default_ctx {
+    points.entry(d).or_default().push("default_ctx".to_owned());
+  }
+  if let Some(m) = max_ctx {
+    points.entry(m).or_default().push("max_ctx".to_owned());
+  }
+  if points.is_empty() {
+    points.insert(4_096, Vec::new());
+    points.insert(32_768, Vec::new());
+  }
+  points.into_iter().collect()
+}
+
+fn estimate_memory_footprint(
+  components: &[ComponentSummary],
+  quantization_summary: &QuantizationSummary,
+  lm_model: Option<&ModelDag>,
+  language_model: Option<&LanguageModelArch>,
+  llm_metadata: Option<&ArchLlmMetadataSummary>,
+  executor_metadata: Option<&ExecutorMetadataInfo>,
+) -> Option<MemoryFootprintEstimate> {
+  if components.is_empty() && language_model.is_none() {
+    return None;
+  }
+
+  let weights_total_bytes = quantization_summary.total_unique_weight_bytes;
+  let component_weights: Vec<ComponentMemoryEntry> = components
+    .iter()
+    .map(|c| ComponentMemoryEntry {
+      section_index: c.section_index,
+      model_type: c.model_type.clone(),
+      role: c.role,
+      backend_constraint: c.backend_constraint.clone(),
+      weight_bytes: c.weight_bytes,
+    })
+    .collect();
+
+  let Some((model, lm)) = lm_model.zip(language_model) else {
+    return Some(MemoryFootprintEstimate {
+      weights_total_bytes,
+      component_weights,
+      state_summary: None,
+      context_estimates: Vec::new(),
+      decode_activation_peak: None,
+    });
+  };
+
+  let Some(sg) = model.subgraphs.get(lm.canonical_subgraph) else {
+    return Some(MemoryFootprintEstimate {
+      weights_total_bytes,
+      component_weights,
+      state_summary: None,
+      context_estimates: Vec::new(),
+      decode_activation_peak: None,
+    });
+  };
+
+  let decode_activation_peak = estimate_decode_activation_peak(sg, &lm.canonical_signature);
+  let peak_act_bytes = decode_activation_peak.peak_bytes;
+
+  let (state_summary, context_estimates) = estimate_decode_state_memory(
+    model,
+    sg,
+    lm,
+    llm_metadata,
+    executor_metadata,
+    weights_total_bytes,
+    peak_act_bytes,
+  );
+
+  Some(MemoryFootprintEstimate {
+    weights_total_bytes,
+    component_weights,
+    state_summary,
+    context_estimates,
+    decode_activation_peak: Some(decode_activation_peak),
+  })
+}
+
+fn estimate_decode_state_memory(
+  model: &ModelDag,
+  sg: &SubgraphDag,
+  lm: &LanguageModelArch,
+  llm_metadata: Option<&ArchLlmMetadataSummary>,
+  executor_metadata: Option<&ExecutorMetadataInfo>,
+  weights_total_bytes: u64,
+  peak_act_bytes: u64,
+) -> (Option<StateMemorySummary>, Vec<ContextMemoryPoint>) {
+  let kv_shared_layers = lm
+    .layers
+    .iter()
+    .filter(|l| {
+      l.mixer
+        .kv_cache
+        .as_ref()
+        .and_then(|k| k.shared_from_layer)
+        .is_some()
+    })
+    .count();
+
+  let mut port_names: HashMap<usize, &str> = HashMap::new();
+  if let Some(sig) = model
+    .signatures
+    .iter()
+    .find(|s| s.subgraph_index == sg.index && s.signature_key == lm.canonical_signature)
+  {
+    for p in sig.inputs.iter().chain(&sig.outputs) {
+      port_names.entry(p.tensor_index).or_insert(p.name.as_str());
+    }
+  }
+
+  let mut known_recurrent_names: HashSet<&str> = HashSet::new();
+  let mut known_local_names: HashSet<&str> = HashSet::new();
+  let mut known_global_names: HashSet<&str> = HashSet::new();
+  for layer in &lm.layers {
+    if let Some(gdn) = &layer.mixer.gated_delta {
+      for name in &gdn.state_names {
+        known_recurrent_names.insert(name.as_str());
+      }
+    }
+    for inj in &layer.post_layer_injections {
+      for name in &inj.state_names {
+        known_recurrent_names.insert(name.as_str());
+      }
+    }
+    if let Some(kv) = &layer.mixer.kv_cache
+      && kv.shared_from_layer.is_none()
+    {
+      let is_local = matches!(
+        kv.state_type,
+        StateBufferType::LocalKeyCache | StateBufferType::LocalValueCache
+      ) || kv.is_ring_buffer == Some(true)
+        || layer.mixer.kind == MixerKind::SlidingWindowAttention;
+      let target = if is_local {
+        &mut known_local_names
+      } else {
+        &mut known_global_names
+      };
+      if let Some(k) = kv.key_state_name.as_deref() {
+        target.insert(k);
+      }
+      if let Some(v) = kv.value_state_name.as_deref() {
+        target.insert(v);
+      }
+    }
+  }
+
+  let max_ctx_hint = lm.dimensions.max_context_length.or_else(|| {
+    executor_metadata
+      .and_then(|e| e.llm_executor.as_ref())
+      .and_then(|le| le.max_history_size)
+      .and_then(|v| usize::try_from(v).ok())
+  });
+
+  // Collect resident state tensors without double-counting paired input/output buffers.
+  let mut covered_tensors: HashSet<usize> = HashSet::new();
+  let mut resident_entries: Vec<(&TensorNode, StateBufferType, Option<i32>)> = Vec::new();
+
+  for edge in &model.state_feedback_edges {
+    let binding = edge
+      .decode_bindings
+      .iter()
+      .find(|b| b.subgraph_index == sg.index && b.signature_key == lm.canonical_signature)
+      .or_else(|| {
+        edge
+          .decode_bindings
+          .iter()
+          .find(|b| b.subgraph_index == sg.index)
+      });
+    let Some(b) = binding else {
+      continue;
+    };
+    let Some(t_idx) = b.input_tensor.or(b.output_tensor) else {
+      continue;
+    };
+    if let Some(out_idx) = b.output_tensor {
+      covered_tensors.insert(out_idx);
+    }
+    if covered_tensors.insert(t_idx)
+      && let Some(tensor) = sg.tensors.get(t_idx)
+    {
+      resident_entries.push((tensor, edge.state_type, edge.sequence_axis));
+    }
+  }
+
+  for tensor in &sg.tensors {
+    if tensor.role != TensorRole::State
+      || !tensor.is_graph_input
+      || tensor.producer_op.is_some()
+      || !covered_tensors.insert(tensor.index)
+    {
+      continue;
+    }
+    let st = tensor.state_type.unwrap_or_else(|| {
+      classify_untyped_state_tensor(
+        tensor,
+        port_names.get(&tensor.index).copied(),
+        &known_recurrent_names,
+        &known_local_names,
+        &known_global_names,
+      )
+    });
+    resident_entries.push((tensor, st, None));
+  }
+
+  if resident_entries.is_empty() && kv_shared_layers == 0 {
+    return (None, Vec::new());
+  }
+
+  let mut global_kv_buffers: usize = 0;
+  let mut global_kv_bits_per_token: u64 = 0;
+  let mut global_kv_fixed_fallback_bytes: u64 = 0;
+  let mut swa_kv_buffers: usize = 0;
+  let mut swa_fixed_cap_bytes: u64 = 0;
+  let mut recurrent_state_buffers: usize = 0;
+  let mut recurrent_state_bytes: u64 = 0;
+  let mut other_state_buffers: usize = 0;
+  let mut other_state_constant_bytes: u64 = 0;
+  let mut other_state_bits_per_token: u64 = 0;
+  let mut state_dtypes: BTreeSet<String> = BTreeSet::new();
+
+  for (tensor, state_type, seq_axis_raw) in resident_entries {
+    state_dtypes.insert(tensor.dtype.clone());
+    match state_type {
+      StateBufferType::GlobalKeyCache | StateBufferType::GlobalValueCache => {
+        global_kv_buffers += 1;
+        let axis = seq_axis_raw
+          .and_then(|raw| resolve_axis_index(tensor.shape.len(), raw))
+          .or_else(|| infer_kv_sequence_axis(tensor, max_ctx_hint));
+        if let Some(ax) = axis
+          && let Some(bits_per_tok) = tensor_bits_per_token_along_axis(tensor, ax)
+        {
+          global_kv_bits_per_token = global_kv_bits_per_token.saturating_add(bits_per_tok);
+        } else if let Some(static_bytes) = tensor_static_bytes(tensor) {
+          global_kv_fixed_fallback_bytes =
+            global_kv_fixed_fallback_bytes.saturating_add(static_bytes);
+        }
+      }
+      StateBufferType::LocalKeyCache | StateBufferType::LocalValueCache => {
+        swa_kv_buffers += 1;
+        if let Some(static_bytes) = tensor_static_bytes(tensor) {
+          swa_fixed_cap_bytes = swa_fixed_cap_bytes.saturating_add(static_bytes);
+        }
+      }
+      StateBufferType::LinearAttention => {
+        recurrent_state_buffers += 1;
+        if let Some(static_bytes) = tensor_static_bytes(tensor) {
+          recurrent_state_bytes = recurrent_state_bytes.saturating_add(static_bytes);
+        }
+      }
+      StateBufferType::Unspecified | StateBufferType::Unknown(_) => {
+        other_state_buffers += 1;
+        if let Some(raw) = seq_axis_raw
+          && let Some(ax) = resolve_axis_index(tensor.shape.len(), raw)
+          && let Some(bits_per_tok) = tensor_bits_per_token_along_axis(tensor, ax)
+        {
+          other_state_bits_per_token = other_state_bits_per_token.saturating_add(bits_per_tok);
+        } else if let Some(static_bytes) = tensor_static_bytes(tensor) {
+          other_state_constant_bytes = other_state_constant_bytes.saturating_add(static_bytes);
+        }
+      }
+    }
+  }
+
+  let summary = StateMemorySummary {
+    global_kv_buffers,
+    global_kv_bytes_per_token: global_kv_bits_per_token.div_ceil(8),
+    swa_kv_buffers,
+    swa_fixed_cap_bytes,
+    kv_shared_layers,
+    recurrent_state_buffers,
+    recurrent_state_bytes,
+    other_state_buffers,
+    other_state_constant_bytes,
+    other_state_bytes_per_token: other_state_bits_per_token.div_ceil(8),
+    state_dtypes: state_dtypes.into_iter().collect(),
+  };
+
+  let contexts = resolve_context_lengths(lm, llm_metadata, executor_metadata);
+  let mut context_estimates = Vec::with_capacity(contexts.len());
+  for (ctx, labels) in contexts {
+    let global_kv_bytes = global_kv_bits_per_token
+      .saturating_mul(ctx as u64)
+      .div_ceil(8)
+      .saturating_add(global_kv_fixed_fallback_bytes);
+    let swa_kv_bytes = swa_fixed_cap_bytes;
+    let other_state_bytes = other_state_bits_per_token
+      .saturating_mul(ctx as u64)
+      .div_ceil(8)
+      .saturating_add(other_state_constant_bytes);
+    let total_state_bytes = global_kv_bytes
+      .saturating_add(swa_kv_bytes)
+      .saturating_add(recurrent_state_bytes)
+      .saturating_add(other_state_bytes);
+    let total_estimated_bytes = weights_total_bytes
+      .saturating_add(total_state_bytes)
+      .saturating_add(peak_act_bytes);
+
+    context_estimates.push(ContextMemoryPoint {
+      context_length: ctx,
+      labels,
+      global_kv_bytes,
+      swa_kv_bytes,
+      recurrent_state_bytes,
+      other_state_bytes,
+      total_state_bytes,
+      total_estimated_bytes,
+    });
+  }
+
+  (Some(summary), context_estimates)
+}
+
+fn is_in_place_state_update_op(op: &OperatorNode) -> bool {
+  if let Some(comp) = &op.composite
+    && matches!(
+      comp.name.as_str(),
+      "odml.cache_update" | "odml.update_kv_cache"
+    )
+  {
+    return true;
+  }
+  if let Some(custom) = op.custom_code.as_deref() {
+    let lower = custom.to_ascii_lowercase();
+    if lower.contains("cache_update") || lower.contains("gated_delta_update") {
+      return true;
+    }
+  }
+  false
+}
+
+fn estimate_decode_activation_peak(sg: &SubgraphDag, signature: &str) -> ActivationPeakEstimate {
+  // Exclude in-place state update outputs whose (shape, dtype) alias a TensorRole::State input
+  // even when not bound directly as a SignatureDef state output.
+  let mut state_alias_tensors: HashSet<usize> = HashSet::new();
+  for op in &sg.operators {
+    if !is_in_place_state_update_op(op) {
+      continue;
+    }
+    let state_in_sigs: Vec<(&[i32], &str)> = op
+      .inputs
+      .iter()
+      .flatten()
+      .filter_map(|&ti| sg.tensors.get(ti))
+      .filter(|t| t.role == TensorRole::State)
+      .map(|t| (t.shape.as_slice(), t.dtype.as_str()))
+      .collect();
+    if state_in_sigs.is_empty() {
+      continue;
+    }
+    for &out_idx in op.outputs.iter().flatten() {
+      if let Some(out_t) = sg.tensors.get(out_idx)
+        && state_in_sigs
+          .iter()
+          .any(|&(shape, dtype)| shape == out_t.shape.as_slice() && dtype == out_t.dtype.as_str())
+      {
+        state_alias_tensors.insert(out_idx);
+      }
+    }
+  }
+
+  let op_count = sg.operators.len();
+  let mut births: Vec<Vec<u64>> = vec![Vec::new(); op_count];
+  let mut deaths: Vec<Vec<u64>> = vec![Vec::new(); op_count];
+  let mut dynamic_tensors_skipped: usize = 0;
+
+  let mut largest_tensor_bytes: u64 = 0;
+  let mut largest_tensor_name: Option<String> = None;
+  let mut largest_tensor_shape: Vec<i32> = Vec::new();
+  let mut largest_tensor_dtype: Option<String> = None;
+  let mut no_op_total_bytes: u64 = 0;
+  let mut no_op_live_tensors: usize = 0;
+
+  for tensor in &sg.tensors {
+    if tensor.storage.is_constant()
+      || tensor.role == TensorRole::State
+      || state_alias_tensors.contains(&tensor.index)
+    {
+      continue;
+    }
+    if !tensor.is_graph_input
+      && !tensor.is_graph_output
+      && tensor.producer_op.is_none()
+      && tensor.consumer_ops.is_empty()
+    {
+      continue;
+    }
+    let Some(size_bytes) = tensor_static_bytes(tensor) else {
+      dynamic_tensors_skipped += 1;
+      continue;
+    };
+
+    if size_bytes > largest_tensor_bytes {
+      largest_tensor_bytes = size_bytes;
+      largest_tensor_name = tensor.name.clone();
+      largest_tensor_shape = tensor.shape.clone();
+      largest_tensor_dtype = Some(tensor.dtype.clone());
+    }
+
+    if op_count == 0 {
+      no_op_total_bytes = no_op_total_bytes.saturating_add(size_bytes);
+      no_op_live_tensors += 1;
+      continue;
+    }
+
+    let birth_op = tensor
+      .producer_op
+      .map_or(0, |p| p.min(op_count.saturating_sub(1)));
+    births[birth_op].push(size_bytes);
+
+    if !tensor.is_graph_output {
+      let last_consumer = tensor
+        .consumer_ops
+        .iter()
+        .copied()
+        .filter(|&c| c < op_count)
+        .max()
+        .unwrap_or(birth_op);
+      let death_op = last_consumer.max(birth_op);
+      deaths[death_op].push(size_bytes);
+    }
+  }
+
+  if op_count == 0 {
+    return ActivationPeakEstimate {
+      subgraph_index: sg.index,
+      signature: signature.to_owned(),
+      peak_bytes: no_op_total_bytes,
+      peak_live_tensors: no_op_live_tensors,
+      peak_op_index: None,
+      peak_op_name: None,
+      largest_tensor_name,
+      largest_tensor_shape,
+      largest_tensor_dtype,
+      largest_tensor_bytes,
+      dynamic_tensors_skipped,
+    };
+  }
+
+  let mut live_bytes: u64 = 0;
+  let mut live_tensors: usize = 0;
+  let mut peak_bytes: u64 = 0;
+  let mut peak_live_tensors: usize = 0;
+  let mut peak_op_index: Option<usize> = None;
+  let mut peak_op_name: Option<String> = None;
+
+  for op_idx in 0..op_count {
+    for &sz in &births[op_idx] {
+      live_bytes = live_bytes.saturating_add(sz);
+      live_tensors += 1;
+    }
+    if live_bytes > peak_bytes {
+      peak_bytes = live_bytes;
+      peak_live_tensors = live_tensors;
+      peak_op_index = Some(op_idx);
+      peak_op_name = sg.operators.get(op_idx).map(|op| op.display_name.clone());
+    }
+    for &sz in &deaths[op_idx] {
+      live_bytes = live_bytes.saturating_sub(sz);
+      live_tensors = live_tensors.saturating_sub(1);
+    }
+  }
+
+  ActivationPeakEstimate {
+    subgraph_index: sg.index,
+    signature: signature.to_owned(),
+    peak_bytes,
+    peak_live_tensors,
+    peak_op_index,
+    peak_op_name,
+    largest_tensor_name,
+    largest_tensor_shape,
+    largest_tensor_dtype,
+    largest_tensor_bytes,
+    dynamic_tensors_skipped,
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Unit Tests (Synthetic Gemma 4-Norm/Local-Global/KV-Shared + Qwen4 4-Stream + NPU)
 // ---------------------------------------------------------------------------
 
@@ -5125,6 +5880,23 @@ mod tests {
 
     // Verify blockwise scale tensors were accounted under `quant_scale_bytes` and NOT double-counted as params.
     assert_eq!(report.quantization_summary.quant_scale_bytes, 3 * 8192);
+    // Verify static on-device memory footprint on Gemma Local + Global + KV-Shared layers.
+    let mem = report
+      .memory_estimate
+      .as_ref()
+      .expect("gemma memory estimate");
+    let st = mem.state_summary.as_ref().expect("gemma state summary");
+    assert_eq!(st.global_kv_buffers, 2);
+    assert_eq!(st.global_kv_bytes_per_token, 2 * 2 * 64 * 4);
+    assert_eq!(st.swa_kv_buffers, 2);
+    assert_eq!(st.swa_fixed_cap_bytes, 2 * 2 * 512 * 64 * 4);
+    assert_eq!(st.kv_shared_layers, 1);
+    assert!(
+      mem
+        .decode_activation_peak
+        .as_ref()
+        .is_some_and(|p| p.peak_bytes > 0)
+    );
     let json = serde_json::to_string(&report).expect("serialize gemma report");
     let decoded: ArchitectureReport =
       serde_json::from_str(&json).expect("deserialize gemma report");
@@ -7401,5 +8173,501 @@ mod tests {
       )
       .is_err()
     );
+  }
+
+  #[test]
+  fn estimates_context_parameterized_state_memory_for_global_swa_kv_shared_and_gdn() {
+    use crate::dag::{StateFeedbackEdge, StateSignatureBinding};
+    use crate::proto::LlmExecutorMetadataInfo;
+
+    let mut tensors = Vec::new();
+    let mut add_t = |name: &str,
+                     dtype: &str,
+                     shape: Vec<i32>,
+                     role: TensorRole,
+                     st: Option<StateBufferType>,
+                     storage: TensorStorage|
+     -> usize {
+      let idx = tensors.len();
+      tensors.push(mk_tensor(idx, name, dtype, shape, role, st, storage, None));
+      idx
+    };
+
+    let t_emb = add_t(
+      "embeddings",
+      "FLOAT32",
+      vec![1, 1, 128],
+      TensorRole::GraphInput,
+      None,
+      TensorStorage::None,
+    );
+    let t_k_g_in = add_t(
+      "kv_cache_k_0",
+      "FLOAT16",
+      vec![1, 2, 32_768, 64],
+      TensorRole::State,
+      Some(StateBufferType::GlobalKeyCache),
+      TensorStorage::None,
+    );
+    let t_k_g_out = add_t(
+      "kv_cache_k_0_out",
+      "FLOAT16",
+      vec![1, 2, 32_768, 64],
+      TensorRole::State,
+      Some(StateBufferType::GlobalKeyCache),
+      TensorStorage::None,
+    );
+    let t_v_g_in = add_t(
+      "kv_cache_v_0",
+      "FLOAT16",
+      vec![1, 2, 64, 32_768],
+      TensorRole::State,
+      Some(StateBufferType::GlobalValueCache),
+      TensorStorage::None,
+    );
+    let t_v_g_out = add_t(
+      "kv_cache_v_0_out",
+      "FLOAT16",
+      vec![1, 2, 64, 32_768],
+      TensorRole::State,
+      Some(StateBufferType::GlobalValueCache),
+      TensorStorage::None,
+    );
+    let t_k_l_in = add_t(
+      "kv_cache_k_1",
+      "FLOAT16",
+      vec![1, 2, 512, 64],
+      TensorRole::State,
+      Some(StateBufferType::LocalKeyCache),
+      TensorStorage::None,
+    );
+    let t_v_l_in = add_t(
+      "kv_cache_v_1",
+      "FLOAT16",
+      vec![1, 2, 64, 512],
+      TensorRole::State,
+      Some(StateBufferType::LocalValueCache),
+      TensorStorage::None,
+    );
+    let t_gdn_in = add_t(
+      "gdn_state_0",
+      "FLOAT32",
+      vec![1, 8, 64, 64],
+      TensorRole::State,
+      Some(StateBufferType::LinearAttention),
+      TensorStorage::None,
+    );
+    let t_out = add_t(
+      "logits",
+      "FLOAT32",
+      vec![1, 1, 128],
+      TensorRole::GraphOutput,
+      None,
+      TensorStorage::None,
+    );
+    tensors[t_k_g_out].is_graph_input = false;
+    tensors[t_k_g_out].is_graph_output = true;
+    tensors[t_v_g_out].is_graph_input = false;
+    tensors[t_v_g_out].is_graph_output = true;
+
+    let sg = SubgraphDag {
+      index: 0,
+      name: Some("decode".to_owned()),
+      signature_keys: vec!["decode".to_owned()],
+      inputs: vec![t_emb, t_k_g_in, t_v_g_in, t_k_l_in, t_v_l_in, t_gdn_in],
+      outputs: vec![t_out, t_k_g_out, t_v_g_out],
+      tensors,
+      operators: Vec::new(),
+      edges: Vec::new(),
+    };
+
+    let model = ModelDag {
+      section_index: Some(0),
+      model_type: Some("tf_lite_prefill_decode".to_owned()),
+      backend_constraint: Some("gpu".to_owned()),
+      tflite_version: 3,
+      description: None,
+      metadata: Vec::new(),
+      signatures: vec![SignatureInfo {
+        signature_key: "decode".to_owned(),
+        subgraph_index: 0,
+        inputs: vec![SignaturePort {
+          name: "embeddings".to_owned(),
+          tensor_index: t_emb,
+        }],
+        outputs: vec![SignaturePort {
+          name: "logits".to_owned(),
+          tensor_index: t_out,
+        }],
+      }],
+      external_buffer_groups: Vec::new(),
+      operator_histogram: BTreeMap::new(),
+      weight_summary: WeightSummary::default(),
+      state_feedback_edges: vec![
+        StateFeedbackEdge {
+          name: "kv_cache_k_0".to_owned(),
+          state_type: StateBufferType::GlobalKeyCache,
+          sequence_axis: Some(2),
+          minimum_sequence_length: None,
+          maximum_sequence_length: Some(32_768),
+          complete: true,
+          prefill_bindings: Vec::new(),
+          decode_bindings: vec![StateSignatureBinding {
+            signature_key: "decode".to_owned(),
+            subgraph_index: 0,
+            input_tensor: Some(t_k_g_in),
+            output_tensor: Some(t_k_g_out),
+            complete: true,
+          }],
+        },
+        StateFeedbackEdge {
+          name: "kv_cache_v_0".to_owned(),
+          state_type: StateBufferType::GlobalValueCache,
+          sequence_axis: Some(3),
+          minimum_sequence_length: None,
+          maximum_sequence_length: Some(32_768),
+          complete: true,
+          prefill_bindings: Vec::new(),
+          decode_bindings: vec![StateSignatureBinding {
+            signature_key: "decode".to_owned(),
+            subgraph_index: 0,
+            input_tensor: Some(t_v_g_in),
+            output_tensor: Some(t_v_g_out),
+            complete: true,
+          }],
+        },
+      ],
+      subgraph_call_edges: Vec::new(),
+      subgraphs: vec![sg],
+    };
+
+    let lm = LanguageModelArch {
+      section_index: Some(0),
+      canonical_signature: "decode".to_owned(),
+      canonical_subgraph: 0,
+      dimensions: ModelDimensions {
+        num_layers: 3,
+        max_context_length: Some(32_768),
+        ..Default::default()
+      },
+      residual_stream: ResidualStreamInfo {
+        kind: ResidualStreamKind::Standard,
+        num_streams: 1,
+        stream_shape: vec![1, 1, 128],
+        bottleneck_dim: None,
+        uses_stream_write_scaling: false,
+      },
+      attention_mask: None,
+      stem: None,
+      layer_schedule: Vec::new(),
+      layers: vec![TransformerLayerArch {
+        layer_index: 2,
+        op_range: (0, 0),
+        pattern_tag: "GQA(KV-Shared)".to_owned(),
+        mixer: MixerBlock {
+          kind: MixerKind::FullAttention,
+          op_range: (0, 0),
+          num_heads: Some(4),
+          num_kv_heads: Some(2),
+          head_dim: Some(64),
+          qk_norm: false,
+          v_norm: false,
+          output_gate: false,
+          attention_scale: None,
+          norms: Vec::new(),
+          rope: None,
+          kv_cache: Some(KvCacheInfo {
+            state_type: StateBufferType::GlobalKeyCache,
+            cache_size: Some(32_768),
+            head_size: Some(64),
+            kv_cache_batch_size: Some(1),
+            is_ring_buffer: Some(false),
+            sliding_window_size: None,
+            key_state_name: None,
+            value_state_name: None,
+            shared_from_layer: Some(0),
+          }),
+          sparse_indexer: None,
+          gated_delta: None,
+          projections: Vec::new(),
+          composite_ops: Vec::new(),
+        },
+        ffn: None,
+        post_layer_injections: Vec::new(),
+        weight_bytes: 0,
+        estimated_params: 0,
+        weight_quant_schemes: Vec::new(),
+      }],
+      head: None,
+      special_operators: Vec::new(),
+    };
+
+    let llm_meta = ArchLlmMetadataSummary {
+      model_type: Some("gemma4".to_owned()),
+      max_num_tokens: Some(16_384),
+      start_token: None,
+      stop_tokens: Vec::new(),
+      pad_token: None,
+      sampler_params: None,
+      supports_thinking: None,
+      supports_function_calling: None,
+      min_runtime_version: None,
+      channels: Vec::new(),
+      prompt_templates: None,
+      tool_call_config: None,
+      legacy_tool_call: None,
+      multimodal: None,
+    };
+    let exec_meta = ExecutorMetadataInfo {
+      section_index: 1,
+      llm_executor: Some(LlmExecutorMetadataInfo {
+        max_history_size: Some(32_768),
+        state_buffers: Vec::new(),
+        attention_mask_settings: None,
+      }),
+      llm_npu_executor: None,
+    };
+
+    let comp = ComponentSummary {
+      section_index: Some(0),
+      model_type: Some("tf_lite_prefill_decode".to_owned()),
+      role: ComponentRole::LanguageModel,
+      backend_constraint: Some("gpu".to_owned()),
+      signatures: vec!["decode".to_owned()],
+      weight_bytes: 1_000_000,
+      estimated_params: 2_000_000,
+      quantization_buckets: Vec::new(),
+      section_attributes: BTreeMap::new(),
+      metadata: Vec::new(),
+    };
+    let qs = QuantizationSummary {
+      total_unique_weight_bytes: 1_000_000,
+      total_estimated_params: 2_000_000,
+      ..Default::default()
+    };
+
+    let est = estimate_memory_footprint(
+      &[comp],
+      &qs,
+      Some(&model),
+      Some(&lm),
+      Some(&llm_meta),
+      Some(&exec_meta),
+    )
+    .expect("memory estimate");
+
+    let st = est.state_summary.as_ref().expect("state summary");
+    // Global K + V (paired output tensors must NOT be double-counted):
+    // each = 1 * 2 * 64 * 2 B = 256 B/tok -> combined = 512 B/tok.
+    assert_eq!(st.global_kv_buffers, 2);
+    assert_eq!(st.global_kv_bytes_per_token, 512);
+    // SWA K + V fixed ring buffer: 2 * (1 * 2 * 512 * 64 * 2) = 262,144 B.
+    assert_eq!(st.swa_kv_buffers, 2);
+    assert_eq!(st.swa_fixed_cap_bytes, 262_144);
+    // KV-Shared layer tracked explicitly with zero extra state bytes.
+    assert_eq!(st.kv_shared_layers, 1);
+    // GDN recurrent state: 1 * 8 * 64 * 64 * 4 = 131,072 B (constant).
+    assert_eq!(st.recurrent_state_buffers, 1);
+    assert_eq!(st.recurrent_state_bytes, 131_072);
+
+    // Context points: 4096, 16384 (default_ctx), 32768 (max_ctx).
+    let ctxs: Vec<usize> = est
+      .context_estimates
+      .iter()
+      .map(|p| p.context_length)
+      .collect();
+    assert_eq!(ctxs, vec![4_096, 16_384, 32_768]);
+    assert_eq!(est.context_estimates[0].global_kv_bytes, 4_096 * 512);
+    assert_eq!(est.context_estimates[1].global_kv_bytes, 16_384 * 512);
+    assert_eq!(est.context_estimates[1].labels, vec!["default_ctx"]);
+    assert_eq!(est.context_estimates[2].global_kv_bytes, 32_768 * 512);
+    assert_eq!(est.context_estimates[2].labels, vec!["max_ctx"]);
+    for pt in &est.context_estimates {
+      assert_eq!(pt.swa_kv_bytes, 262_144);
+      assert_eq!(pt.recurrent_state_bytes, 131_072);
+      assert_eq!(
+        pt.total_state_bytes,
+        pt.global_kv_bytes + pt.swa_kv_bytes + pt.recurrent_state_bytes
+      );
+      assert_eq!(
+        pt.total_estimated_bytes,
+        1_000_000
+          + pt.total_state_bytes
+          + est
+            .decode_activation_peak
+            .as_ref()
+            .map_or(0, |a| a.peak_bytes)
+      );
+    }
+
+    let json = serde_json::to_string(&est).expect("serialize memory estimate");
+    let roundtrip: MemoryFootprintEstimate =
+      serde_json::from_str(&json).expect("deserialize memory estimate");
+    assert_eq!(roundtrip, est);
+  }
+
+  #[test]
+  fn estimates_decode_activation_peak_via_liveness_excluding_weights_and_state_aliases() {
+    let mut tensors = Vec::new();
+    let mut ops = Vec::new();
+    let mut push_t = |name: &str,
+                      dtype: &str,
+                      shape: Vec<i32>,
+                      role: TensorRole,
+                      storage: TensorStorage|
+     -> usize {
+      let idx = tensors.len();
+      tensors.push(mk_tensor(
+        idx, name, dtype, shape, role, None, storage, None,
+      ));
+      idx
+    };
+
+    // Graph input: 64 * 4 = 256 B (born op 0, dies op 0)
+    let t_x = push_t(
+      "x",
+      "FLOAT32",
+      vec![1, 1, 64],
+      TensorRole::GraphInput,
+      TensorStorage::None,
+    );
+    // Constant weight: 32 KiB (excluded)
+    let t_w = push_t(
+      "w",
+      "FLOAT32",
+      vec![64, 128],
+      TensorRole::Constant,
+      TensorStorage::Inline {
+        buffer_index: 1,
+        size_bytes: 32_768,
+      },
+    );
+    // Persistent state buffer: 1 MiB (excluded)
+    let t_kv_in = push_t(
+      "kv_in",
+      "FLOAT16",
+      vec![1, 2, 4096, 64],
+      TensorRole::State,
+      TensorStorage::None,
+    );
+    // h1: 256 * 4 = 1024 B (born op 0, consumed op 1 & op 2 -> dies op 2)
+    let t_h1 = push_t(
+      "h1",
+      "FLOAT32",
+      vec![1, 1, 256],
+      TensorRole::Activation,
+      TensorStorage::None,
+    );
+    // kv_alias: output of odml.cache_update matching kv_in (shape, dtype) -> excluded as in-place alias!
+    let t_kv_alias = push_t(
+      "kv_alias",
+      "FLOAT16",
+      vec![1, 2, 4096, 64],
+      TensorRole::Activation,
+      TensorStorage::None,
+    );
+    // h2: 512 * 4 = 2048 B (born op 2, consumed op 3 -> dies op 3)
+    let t_h2 = push_t(
+      "h2",
+      "FLOAT32",
+      vec![1, 1, 512],
+      TensorRole::Activation,
+      TensorStorage::None,
+    );
+    // logits: 128 * 4 = 512 B (born op 3, graph output -> stays live)
+    let t_logits = push_t(
+      "logits",
+      "FLOAT32",
+      vec![1, 1, 128],
+      TensorRole::GraphOutput,
+      TensorStorage::None,
+    );
+    // Dynamic tensor with -1 dim (skipped and counted)
+    let t_dyn = push_t(
+      "dyn_mask",
+      "FLOAT32",
+      vec![1, -1, 64],
+      TensorRole::GraphInput,
+      TensorStorage::None,
+    );
+
+    // Op 0: x, w -> h1 (live during op 0: x 256 + h1 1024 = 1280 B; x dies after op 0)
+    ops.push(mk_op(
+      0,
+      "FULLY_CONNECTED",
+      vec![t_x, t_w, t_dyn],
+      vec![t_h1],
+      None,
+      None,
+      None,
+    ));
+    // Op 1: odml.cache_update(h1, kv_in) -> kv_alias (live during op 1: h1 1024 B)
+    ops.push(mk_op(
+      1,
+      "STABLEHLO_COMPOSITE",
+      vec![t_h1, t_kv_in],
+      vec![t_kv_alias],
+      Some(CompositeInfo {
+        name: "odml.cache_update".to_owned(),
+        version: 1,
+        decomposition_subgraph_index: None,
+        attributes: None,
+      }),
+      None,
+      None,
+    ));
+    // Op 2: h1, w -> h2 (live during op 2: h1 1024 + h2 2048 = 3072 B -> PEAK!)
+    ops.push(mk_op(
+      2,
+      "FULLY_CONNECTED",
+      vec![t_h1, t_w],
+      vec![t_h2],
+      None,
+      None,
+      None,
+    ));
+    // Op 3: h2, w -> logits (live during op 3: h2 2048 + logits 512 = 2560 B)
+    ops.push(mk_op(
+      3,
+      "FULLY_CONNECTED",
+      vec![t_h2, t_w],
+      vec![t_logits],
+      None,
+      None,
+      None,
+    ));
+
+    for op in &ops {
+      for &ti in op.inputs.iter().flatten() {
+        tensors[ti].consumer_ops.push(op.index);
+      }
+      for &ti in op.outputs.iter().flatten() {
+        tensors[ti].producer_op = Some(op.index);
+      }
+    }
+
+    let sg = SubgraphDag {
+      index: 0,
+      name: Some("decode".to_owned()),
+      signature_keys: vec!["decode".to_owned()],
+      inputs: vec![t_x, t_kv_in, t_dyn],
+      outputs: vec![t_logits],
+      tensors,
+      operators: ops,
+      edges: Vec::new(),
+    };
+
+    let peak = estimate_decode_activation_peak(&sg, "decode");
+    assert_eq!(peak.subgraph_index, 0);
+    assert_eq!(peak.signature, "decode");
+    assert_eq!(peak.peak_bytes, 3072);
+    assert_eq!(peak.peak_live_tensors, 2);
+    assert_eq!(peak.peak_op_index, Some(2));
+    assert_eq!(peak.peak_op_name.as_deref(), Some("FULLY_CONNECTED"));
+    assert_eq!(peak.largest_tensor_name.as_deref(), Some("h2"));
+    assert_eq!(peak.largest_tensor_shape, vec![1, 1, 512]);
+    assert_eq!(peak.largest_tensor_dtype.as_deref(), Some("FLOAT32"));
+    assert_eq!(peak.largest_tensor_bytes, 2048);
+    assert_eq!(peak.dynamic_tensors_skipped, 1);
   }
 }

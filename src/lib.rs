@@ -17,14 +17,16 @@ use std::path::Path;
 use memmap2::MmapOptions;
 
 pub use crate::arch::{
-  ArchLlmMetadataSummary, ArchOptions, ArchitectureReport, ComponentRole, ComponentSummary,
-  EmbeddingSource, FfnBlock, FfnKind, GatedDeltaInfo, InterLayerBlock, InterLayerKind, KvCacheInfo,
-  LanguageModelArch, LayerScheduleRun, LmHeadInfo, MixerBlock, MixerKind, ModelDimensions, MoeInfo,
-  NormInfo, NormKind, NormPlacement, PerLayerEmbedderArch, PipelineEdge, ProjectionInfo,
-  QsaIndexerInfo, QuantBucket, QuantizationSummary, ResidualStreamInfo, ResidualStreamKind,
-  RopeInfo, SharedExpertInfo, SpecialOperatorSummary, StemInfo, SystemPipeline,
-  TransformerLayerArch, UnselectedComponentVariant, VisionEncoderArch, VisionLayerArch,
-  analyze_architecture, analyze_architecture_with_options, analyze_standalone_model,
+  ActivationPeakEstimate, ArchLlmMetadataSummary, ArchOptions, ArchitectureReport,
+  ComponentMemoryEntry, ComponentRole, ComponentSummary, ContextMemoryPoint, EmbeddingSource,
+  FfnBlock, FfnKind, GatedDeltaInfo, InterLayerBlock, InterLayerKind, KvCacheInfo,
+  LanguageModelArch, LayerScheduleRun, LmHeadInfo, MemoryFootprintEstimate, MixerBlock, MixerKind,
+  ModelDimensions, MoeInfo, NormInfo, NormKind, NormPlacement, PerLayerEmbedderArch, PipelineEdge,
+  ProjectionInfo, QsaIndexerInfo, QuantBucket, QuantizationSummary, ResidualStreamInfo,
+  ResidualStreamKind, RopeInfo, SharedExpertInfo, SpecialOperatorSummary, StateMemorySummary,
+  StemInfo, SystemPipeline, TransformerLayerArch, UnselectedComponentVariant, VisionEncoderArch,
+  VisionLayerArch, analyze_architecture, analyze_architecture_with_options,
+  analyze_standalone_model,
 };
 pub use crate::container::{
   ContainerHeader, FormatVersion, LiteRtLmArchive, LiteRtLmFile, MetadataValue, SectionDataType,
