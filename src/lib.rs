@@ -48,8 +48,10 @@ pub use crate::diff::{
 };
 pub use crate::error::ParseError;
 pub use crate::export::{
-  ArchSummaryOptions, DotOptions, SubgraphSelector, SummaryOptions, architecture_to_dot,
-  format_architecture_report,
+  ArchSummaryOptions, DotOptions, HtmlExplorerOptions, ModelExplorerCollection, ModelExplorerEdge,
+  ModelExplorerGraph, ModelExplorerKeyValue, ModelExplorerNode, ModelExplorerTensorMeta,
+  SubgraphSelector, SummaryOptions, architecture_to_dot, export_model_explorer_json,
+  format_architecture_report, render_architecture_html,
 };
 pub use crate::hf_config::{
   ConfigReconciliation, HfModelConfig, HfTextConfig, HfVisionConfig, ReconciliationItem,

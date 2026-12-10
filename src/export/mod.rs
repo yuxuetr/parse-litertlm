@@ -1,5 +1,6 @@
 mod arch_text;
 mod dot;
+mod html;
 mod summary;
 
 use std::collections::BTreeMap;
@@ -14,6 +15,11 @@ use crate::tokenizer::{TokenizerFormat, TokenizerInfo};
 
 pub use arch_text::format_architecture_report;
 pub use dot::{architecture_to_dot, resolve_subgraph_index, to_dot};
+pub use html::{
+  HtmlExplorerOptions, ModelExplorerCollection, ModelExplorerEdge, ModelExplorerGraph,
+  ModelExplorerKeyValue, ModelExplorerNode, ModelExplorerTensorMeta, export_model_explorer_json,
+  render_architecture_html,
+};
 pub use summary::{
   format_model_summary, format_model_summary_with_options, format_summary,
   format_summary_with_options,

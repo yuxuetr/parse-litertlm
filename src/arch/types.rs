@@ -119,7 +119,7 @@ pub enum ComponentRole {
 }
 
 impl ComponentRole {
-  pub(super) fn from_model_type(model_type: Option<&str>) -> Self {
+  pub(crate) fn from_model_type(model_type: Option<&str>) -> Self {
     match model_type {
       Some("tf_lite_prefill_decode") => Self::LanguageModel,
       Some("tf_lite_embedder") => Self::Embedder,

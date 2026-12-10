@@ -85,4 +85,7 @@ pub enum ParseError {
 
   #[error("model selector error: {0}")]
   Selection(String),
+
+  #[error("export serialization error: {0}")]
+  Export(String),
 }

@@ -1,0 +1,2335 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>__TITLE__</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f6f8fa;
+      --surface: #ffffff;
+      --well: #edf1f5;
+      --border: #d0d7de;
+      --border-strong: #9aa5b1;
+      --ink: #0f172a;
+      --ink-muted: #475569;
+      --ink-faint: #64748b;
+      --accent-lm: #1d4ed8;
+      --accent-lm-soft: #dbeafe;
+      --accent-gdn: #0f766e;
+      --accent-gdn-soft: #ccfbf1;
+      --accent-ffn: #b45309;
+      --accent-ffn-soft: #fef3c7;
+      --accent-vis: #6d28d9;
+      --accent-vis-soft: #ede9fe;
+      --accent-audit: #be123c;
+      --accent-audit-soft: #ffe4e6;
+      --accent-ok: #15803d;
+      --accent-ok-soft: #dcfce7;
+      --grid-dot: rgba(15, 23, 42, 0.08);
+      --font-sans: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      --font-mono: ui-monospace, "SFMono-Regular", Menlo, Monaco, Consolas, monospace;
+      --radius: 6px;
+      --radius-sm: 4px;
+    }
+
+    :root[data-theme="dark"] {
+      --bg: #0d1117;
+      --surface: #161b22;
+      --well: #21262d;
+      --border: #30363d;
+      --border-strong: #484f58;
+      --ink: #e6edf3;
+      --ink-muted: #9ca3af;
+      --ink-faint: #7d8590;
+      --accent-lm: #60a5fa;
+      --accent-lm-soft: rgba(59, 130, 246, 0.18);
+      --accent-gdn: #2dd4bf;
+      --accent-gdn-soft: rgba(20, 184, 166, 0.18);
+      --accent-ffn: #fbbf24;
+      --accent-ffn-soft: rgba(245, 158, 11, 0.18);
+      --accent-vis: #c084fc;
+      --accent-vis-soft: rgba(168, 85, 247, 0.18);
+      --accent-audit: #fb7185;
+      --accent-audit-soft: rgba(244, 63, 94, 0.18);
+      --accent-ok: #4ade80;
+      --accent-ok-soft: rgba(34, 197, 94, 0.18);
+      --grid-dot: rgba(230, 237, 243, 0.08);
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) {
+        --bg: #0d1117;
+        --surface: #161b22;
+        --well: #21262d;
+        --border: #30363d;
+        --border-strong: #484f58;
+        --ink: #e6edf3;
+        --ink-muted: #9ca3af;
+        --ink-faint: #7d8590;
+        --accent-lm: #60a5fa;
+        --accent-lm-soft: rgba(59, 130, 246, 0.18);
+        --accent-gdn: #2dd4bf;
+        --accent-gdn-soft: rgba(20, 184, 166, 0.18);
+        --accent-ffn: #fbbf24;
+        --accent-ffn-soft: rgba(245, 158, 11, 0.18);
+        --accent-vis: #c084fc;
+        --accent-vis-soft: rgba(168, 85, 247, 0.18);
+        --accent-audit: #fb7185;
+        --accent-audit-soft: rgba(244, 63, 94, 0.18);
+        --accent-ok: #4ade80;
+        --accent-ok-soft: rgba(34, 197, 94, 0.18);
+        --grid-dot: rgba(230, 237, 243, 0.08);
+      }
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: var(--font-sans);
+      font-size: 13px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    button, input, select {
+      font: inherit;
+      color: inherit;
+    }
+
+    :focus-visible {
+      outline: 2px solid var(--accent-lm);
+      outline-offset: 2px;
+    }
+
+    .mono {
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .app-shell {
+      display: grid;
+      grid-template-rows: 50px 1fr;
+      height: 100vh;
+      overflow: hidden;
+    }
+
+    .topbar {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 0 16px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      z-index: 20;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+      flex-shrink: 1;
+    }
+
+    .brand-mark {
+      width: 24px;
+      height: 24px;
+      border-radius: var(--radius-sm);
+      background: var(--accent-lm);
+      color: #ffffff;
+      display: grid;
+      place-items: center;
+      font-weight: 700;
+      font-size: 11px;
+      font-family: var(--font-mono);
+      flex-shrink: 0;
+    }
+
+    .brand-title {
+      font-weight: 600;
+      font-size: 14px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .version-pill {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--ink-muted);
+      background: var(--well);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 1px 6px;
+      flex-shrink: 0;
+    }
+
+    .breadcrumbs {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      margin-left: 8px;
+      min-width: 0;
+      overflow: hidden;
+    }
+
+    .crumb-btn {
+      background: transparent;
+      border: 1px solid transparent;
+      border-radius: var(--radius-sm);
+      padding: 3px 7px;
+      cursor: pointer;
+      color: var(--ink-muted);
+      white-space: nowrap;
+      font-size: 12px;
+    }
+
+    .crumb-btn:hover {
+      background: var(--well);
+      color: var(--ink);
+    }
+
+    .crumb-btn.active {
+      color: var(--ink);
+      font-weight: 600;
+      background: var(--well);
+      border-color: var(--border);
+    }
+
+    .crumb-sep {
+      color: var(--ink-faint);
+      font-size: 11px;
+    }
+
+    .topbar-spacer { flex: 1; }
+
+    .search-box {
+      position: relative;
+      width: 220px;
+      flex-shrink: 0;
+    }
+
+    .search-box input {
+      width: 100%;
+      padding: 5px 10px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: var(--bg);
+      font-size: 12px;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 10px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: var(--surface);
+      cursor: pointer;
+      font-size: 12px;
+      font-weight: 500;
+      white-space: nowrap;
+    }
+
+    .btn:hover { background: var(--well); border-color: var(--border-strong); }
+    .btn.primary { background: var(--accent-lm); color: #ffffff; border-color: var(--accent-lm); }
+    .btn.primary:hover { opacity: 0.92; }
+    .btn.small { padding: 3px 7px; font-size: 11px; }
+
+    .workspace {
+      display: grid;
+      grid-template-columns: 236px 1fr 330px;
+      min-height: 0;
+      overflow: hidden;
+    }
+
+    .sidebar {
+      background: var(--surface);
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      overflow-y: auto;
+      padding: 12px;
+      gap: 14px;
+    }
+
+    .nav-list {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+
+    .nav-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      width: 100%;
+      text-align: left;
+      padding: 7px 10px;
+      border-radius: var(--radius-sm);
+      border: 1px solid transparent;
+      background: transparent;
+      cursor: pointer;
+      font-size: 12.5px;
+      color: var(--ink-muted);
+    }
+
+    .nav-item:hover { background: var(--well); color: var(--ink); }
+
+    .nav-item.active {
+      background: var(--accent-lm-soft);
+      color: var(--accent-lm);
+      border-color: var(--accent-lm);
+      font-weight: 600;
+    }
+
+    .nav-count {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      opacity: 0.85;
+    }
+
+    .side-section-title {
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--ink-muted);
+      margin: 0 0 6px 0;
+      padding-bottom: 4px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .spec-kv {
+      display: grid;
+      grid-template-columns: auto 1fr;
+      gap: 4px 10px;
+      font-size: 12px;
+    }
+
+    .spec-kv dt { color: var(--ink-muted); }
+    .spec-kv dd { margin: 0; text-align: right; font-family: var(--font-mono); word-break: break-word; }
+
+    .comp-jump {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .comp-chip {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      width: 100%;
+      padding: 6px 8px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: var(--bg);
+      cursor: pointer;
+      text-align: left;
+    }
+
+    .comp-chip:hover { border-color: var(--accent-lm); }
+    .comp-chip-head { font-weight: 600; font-size: 12px; width: 100%; display: flex; justify-content: space-between; }
+    .comp-chip-sub { font-size: 11px; color: var(--ink-muted); font-family: var(--font-mono); }
+
+    .main-pane {
+      overflow-y: auto;
+      min-width: 0;
+      padding: 16px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .main-pane.dag-mode {
+      padding: 0;
+      gap: 0;
+      overflow: hidden;
+    }
+
+    .inspector {
+      background: var(--surface);
+      border-left: 1px solid var(--border);
+      overflow-y: auto;
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .inspector-empty {
+      color: var(--ink-muted);
+      font-size: 12px;
+      padding: 20px 4px;
+    }
+
+    .panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow: hidden;
+    }
+
+    .panel-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--border);
+      background: var(--well);
+    }
+
+    .panel-title {
+      font-size: 13px;
+      font-weight: 600;
+      margin: 0;
+    }
+
+    .panel-subtitle {
+      font-size: 11.5px;
+      color: var(--ink-muted);
+    }
+
+    .panel-body {
+      padding: 14px;
+    }
+
+    .schematic-stage {
+      background-color: var(--surface);
+      background-image: radial-gradient(var(--grid-dot) 1px, transparent 1px);
+      background-size: 16px 16px;
+      overflow-x: auto;
+      padding: 16px;
+    }
+
+    .spec-strip {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      border-top: 1px solid var(--border);
+      background: var(--surface);
+    }
+
+    .spec-cell {
+      padding: 10px 14px;
+      border-right: 1px solid var(--border);
+    }
+
+    .spec-cell:last-child { border-right: none; }
+    .spec-cell-label { font-size: 11px; color: var(--ink-muted); }
+    .spec-cell-val { font-family: var(--font-mono); font-size: 14px; font-weight: 600; margin-top: 2px; }
+    .spec-cell-note { font-size: 11px; color: var(--ink-faint); font-family: var(--font-mono); }
+
+    .schedule-strip {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      margin-bottom: 12px;
+    }
+
+    .layer-tile {
+      min-width: 34px;
+      height: 30px;
+      padding: 0 6px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: var(--well);
+      cursor: pointer;
+      display: inline-flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      line-height: 1.1;
+    }
+
+    .layer-tile:hover { transform: translateY(-1px); border-color: var(--ink); }
+    .layer-tile.selected { outline: 2px solid var(--accent-lm); outline-offset: 1px; }
+    .layer-tile.kind-attn { background: var(--accent-lm-soft); border-color: var(--accent-lm); color: var(--accent-lm); }
+    .layer-tile.kind-swa { background: var(--accent-vis-soft); border-color: var(--accent-vis); color: var(--accent-vis); }
+    .layer-tile.kind-gdn { background: var(--accent-gdn-soft); border-color: var(--accent-gdn); color: var(--accent-gdn); }
+    .layer-tile.kind-moe { background: var(--accent-ffn-soft); border-color: var(--accent-ffn); color: var(--accent-ffn); }
+    .layer-tile.kind-shared { border-style: dashed; }
+
+    .legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      font-size: 11.5px;
+      color: var(--ink-muted);
+      margin-bottom: 10px;
+    }
+
+    .legend-dot {
+      display: inline-block;
+      width: 10px;
+      height: 10px;
+      border-radius: 2px;
+      margin-right: 4px;
+      vertical-align: -1px;
+    }
+
+    .table-wrap {
+      overflow-x: auto;
+      content-visibility: auto;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12px;
+    }
+
+    th, td {
+      text-align: left;
+      padding: 7px 10px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: middle;
+    }
+
+    th {
+      font-weight: 600;
+      color: var(--ink-muted);
+      background: var(--well);
+      position: sticky;
+      top: 0;
+      z-index: 1;
+      white-space: nowrap;
+    }
+
+    td.num, th.num { text-align: right; font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+
+    tr.clickable { cursor: pointer; }
+    tr.clickable:hover { background: var(--well); }
+    tr.selected-row { background: var(--accent-lm-soft); }
+
+    .badge {
+      display: inline-block;
+      padding: 1px 6px;
+      border-radius: 3px;
+      font-size: 11px;
+      font-family: var(--font-mono);
+      border: 1px solid var(--border);
+      background: var(--well);
+      white-space: nowrap;
+    }
+
+    .badge.lm { background: var(--accent-lm-soft); border-color: var(--accent-lm); color: var(--accent-lm); }
+    .badge.gdn { background: var(--accent-gdn-soft); border-color: var(--accent-gdn); color: var(--accent-gdn); }
+    .badge.ffn { background: var(--accent-ffn-soft); border-color: var(--accent-ffn); color: var(--accent-ffn); }
+    .badge.vis { background: var(--accent-vis-soft); border-color: var(--accent-vis); color: var(--accent-vis); }
+    .badge.ok { background: var(--accent-ok-soft); border-color: var(--accent-ok); color: var(--accent-ok); }
+    .badge.audit { background: var(--accent-audit-soft); border-color: var(--accent-audit); color: var(--accent-audit); }
+
+    .dag-shell {
+      display: grid;
+      grid-template-rows: auto 1fr;
+      height: 100%;
+      min-height: 0;
+    }
+
+    .dag-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 12px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .dag-toolbar select, .dag-toolbar input[type="text"] {
+      padding: 4px 8px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: var(--bg);
+      font-size: 12px;
+    }
+
+    .dag-toolbar label {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 12px;
+      color: var(--ink-muted);
+    }
+
+    .dag-viewport {
+      position: relative;
+      overflow: hidden;
+      background-color: var(--bg);
+      background-image: radial-gradient(var(--grid-dot) 1px, transparent 1px);
+      background-size: 18px 18px;
+      cursor: grab;
+      user-select: none;
+    }
+
+    .dag-viewport:active { cursor: grabbing; }
+
+    .dag-status {
+      position: absolute;
+      left: 12px;
+      bottom: 12px;
+      padding: 4px 10px;
+      border-radius: var(--radius-sm);
+      background: var(--surface);
+      border: 1px solid var(--border);
+      font-size: 11.5px;
+      color: var(--ink-muted);
+      font-family: var(--font-mono);
+      pointer-events: none;
+    }
+
+    .bar-track {
+      display: flex;
+      height: 18px;
+      border-radius: var(--radius-sm);
+      overflow: hidden;
+      background: var(--well);
+      border: 1px solid var(--border);
+    }
+
+    .bar-seg { height: 100%; min-width: 2px; }
+
+    .mem-row {
+      display: grid;
+      grid-template-columns: 110px 1fr 110px;
+      align-items: center;
+      gap: 10px;
+      padding: 6px 0;
+    }
+
+    .filter-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      margin-bottom: 10px;
+    }
+
+    .filter-bar select, .filter-bar input {
+      padding: 4px 8px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      background: var(--bg);
+      font-size: 12px;
+    }
+
+    .code-block {
+      margin: 6px 0 0 0;
+      padding: 10px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      white-space: pre-wrap;
+      word-break: break-word;
+      max-height: 280px;
+      overflow: auto;
+    }
+
+    .inspector-card {
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 10px;
+      background: var(--bg);
+    }
+
+    .inspector-heading {
+      font-size: 13.5px;
+      font-weight: 600;
+      margin: 0 0 4px 0;
+      word-break: break-word;
+    }
+
+    .inspector-sub {
+      font-size: 11.5px;
+      color: var(--ink-muted);
+      margin-bottom: 8px;
+      font-family: var(--font-mono);
+    }
+
+    .inspector-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin: 8px 0;
+    }
+
+    .tensor-row {
+      padding: 6px 8px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      background: var(--surface);
+      margin-bottom: 6px;
+      font-size: 11.5px;
+    }
+
+    .tensor-row-head {
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      font-family: var(--font-mono);
+      font-weight: 600;
+    }
+
+    .tensor-row-meta {
+      color: var(--ink-muted);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      margin-top: 2px;
+      word-break: break-all;
+    }
+
+    .link-btn {
+      background: none;
+      border: none;
+      padding: 0;
+      color: var(--accent-lm);
+      cursor: pointer;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      text-decoration: underline;
+    }
+
+    .svg-node { cursor: pointer; }
+    .svg-node:hover .node-box { stroke-width: 2.2; }
+    .svg-node.selected .node-box { stroke-width: 2.8; }
+
+    @media (max-width: 1120px) {
+      .workspace { grid-template-columns: 200px 1fr; }
+      .inspector {
+        position: fixed;
+        right: 0;
+        top: 50px;
+        bottom: 0;
+        width: 320px;
+        z-index: 30;
+        box-shadow: -4px 0 16px rgba(0, 0, 0, 0.15);
+      }
+      .inspector.hidden-mobile { display: none; }
+    }
+
+    @media (max-width: 760px) {
+      .workspace { grid-template-columns: 1fr; }
+      .sidebar { display: none; }
+      .search-box { width: 140px; }
+      .breadcrumbs { display: none; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      * { transition: none !important; animation: none !important; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark">LM</div>
+        <div class="brand-title" id="header-title">LiteRT-LM Architecture Explorer</div>
+        <span class="version-pill" id="header-version"></span>
+      </div>
+      <nav class="breadcrumbs" id="breadcrumbs" aria-label="Architecture drill-down breadcrumb"></nav>
+      <div class="topbar-spacer"></div>
+      <div class="search-box">
+        <input type="search" id="global-search" placeholder="Filter layers or ops (/)" aria-label="Filter layers or operators">
+      </div>
+      <button type="button" class="btn" id="btn-export-me">Model Explorer JSON</button>
+      <button type="button" class="btn" id="btn-theme" aria-label="Toggle color theme">Theme</button>
+    </header>
+
+    <div class="workspace">
+      <aside class="sidebar" aria-label="Explorer navigation">
+        <nav class="nav-list" id="nav-list"></nav>
+        <div>
+          <h2 class="side-section-title">Model summary</h2>
+          <dl class="spec-kv" id="sidebar-summary"></dl>
+        </div>
+        <div>
+          <h2 class="side-section-title">Components</h2>
+          <div class="comp-jump" id="sidebar-components"></div>
+        </div>
+      </aside>
+
+      <main class="main-pane" id="main-pane" tabindex="-1"></main>
+
+      <aside class="inspector" id="inspector" aria-label="Selection inspector">
+        <div class="inspector-empty">Select any pipeline component, layer block, or operator node to inspect shapes, quantization, and connections.</div>
+      </aside>
+    </div>
+  </div>
+
+  <script id="litertlm-data" type="application/json">__PAYLOAD_JSON__</script>
+  <script>
+    (function () {
+      "use strict";
+
+      const rawNode = document.getElementById("litertlm-data");
+      const DATA = JSON.parse(rawNode ? rawNode.textContent : "{}");
+      const REPORT = DATA.report || {};
+      const GRAPHS = Array.isArray(DATA.graphs) ? DATA.graphs : [];
+      const SVG_NS = "http://www.w3.org/2000/svg";
+
+      const state = {
+        view: "pipeline",
+        search: "",
+        selectedLayer: null,
+        selectedComponentIdx: null,
+        dag: {
+          graphIdx: 0,
+          subgraphIdx: null,
+          opStart: 0,
+          opEnd: 120,
+          sliceLabel: "",
+          showWeights: false,
+          selectedOp: null,
+          stack: [],
+          zoom: 1,
+          panX: 24,
+          panY: 24,
+        },
+      };
+
+      const el = (tag, attrs, children) => {
+        const node = document.createElement(tag);
+        if (attrs) {
+          for (const [k, v] of Object.entries(attrs)) {
+            if (v === null || v === undefined || v === false) continue;
+            if (k === "class") node.className = v;
+            else if (k === "text") node.textContent = String(v);
+            else if (k.startsWith("on") && typeof v === "function") node.addEventListener(k.slice(2), v);
+            else node.setAttribute(k, String(v));
+          }
+        }
+        if (children) {
+          for (const child of Array.isArray(children) ? children : [children]) {
+            if (child === null || child === undefined) continue;
+            node.appendChild(typeof child === "string" ? document.createTextNode(child) : child);
+          }
+        }
+        return node;
+      };
+
+      const svgEl = (tag, attrs, children) => {
+        const node = document.createElementNS(SVG_NS, tag);
+        if (attrs) {
+          for (const [k, v] of Object.entries(attrs)) {
+            if (v === null || v === undefined) continue;
+            if (k === "text") node.textContent = String(v);
+            else if (k.startsWith("on") && typeof v === "function") node.addEventListener(k.slice(2), v);
+            else node.setAttribute(k, String(v));
+          }
+        }
+        if (children) {
+          for (const child of Array.isArray(children) ? children : [children]) {
+            if (child === null || child === undefined) continue;
+            node.appendChild(typeof child === "string" ? document.createTextNode(child) : child);
+          }
+        }
+        return node;
+      };
+
+      function fmtBytes(b) {
+        if (b === null || b === undefined) return "-";
+        const n = Number(b);
+        if (n >= 1073741824) return (n / 1073741824).toFixed(2) + " GiB";
+        if (n >= 1048576) return (n / 1048576).toFixed(2) + " MiB";
+        if (n >= 1024) return (n / 1024).toFixed(1) + " KiB";
+        return n + " B";
+      }
+
+      function fmtParams(p) {
+        if (p === null || p === undefined) return "-";
+        const n = Number(p);
+        if (n >= 1e9) return (n / 1e9).toFixed(2) + "B";
+        if (n >= 1e6) return (n / 1e6).toFixed(2) + "M";
+        if (n >= 1e3) return (n / 1e3).toFixed(1) + "K";
+        return String(n);
+      }
+
+      function fmtShape(s) {
+        if (!Array.isArray(s)) return "-";
+        return "[" + s.join(", ") + "]";
+      }
+
+      function fmtRole(role) {
+        if (!role) return "Unknown";
+        return String(role).split("_").map((w) => w ? (w[0].toUpperCase() + w.slice(1)) : "").join(" ");
+      }
+
+      function lmLayerCount(lm) {
+        if (!lm) return 0;
+        return (lm.dimensions && lm.dimensions.num_layers) || (lm.layers ? lm.layers.length : 0);
+      }
+
+      function findGraphForSection(sectionIndex, roleHint) {
+        if (sectionIndex !== null && sectionIndex !== undefined) {
+          const idx = GRAPHS.findIndex((g) => g.section_index === sectionIndex);
+          if (idx >= 0) return idx;
+        }
+        if (roleHint) {
+          const idx = GRAPHS.findIndex((g) => g.role === roleHint);
+          if (idx >= 0) return idx;
+        }
+        return GRAPHS.length > 0 ? 0 : -1;
+      }
+
+      function findSubgraph(graph, sgIdx) {
+        if (!graph || !Array.isArray(graph.subgraphs)) return null;
+        return graph.subgraphs.find((s) => s.index === sgIdx) || graph.subgraphs[0] || null;
+      }
+
+      function initTheme() {
+        let saved = null;
+        try { saved = localStorage.getItem("parse-litertlm-theme"); } catch (_) {}
+        if (saved === "light" || saved === "dark") {
+          document.documentElement.setAttribute("data-theme", saved);
+        }
+        document.getElementById("btn-theme").addEventListener("click", () => {
+          const cur = document.documentElement.getAttribute("data-theme");
+          const prefersDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+          const next = cur ? (cur === "dark" ? "light" : "dark") : (prefersDark ? "light" : "dark");
+          document.documentElement.setAttribute("data-theme", next);
+          try { localStorage.setItem("parse-litertlm-theme", next); } catch (_) {}
+        });
+      }
+
+      function setInspector(nodes) {
+        const box = document.getElementById("inspector");
+        box.replaceChildren();
+        for (const n of Array.isArray(nodes) ? nodes : [nodes]) {
+          if (n) box.appendChild(n);
+        }
+      }
+
+      function openDagSlice(graphIdx, subgraphIdx, startOp, endOp, label, pushHistory) {
+        if (graphIdx < 0 || graphIdx >= GRAPHS.length) return;
+        const graph = GRAPHS[graphIdx];
+        const targetSg = findSubgraph(graph, subgraphIdx !== null && subgraphIdx !== undefined ? subgraphIdx : graph.canonical_subgraph);
+        if (!targetSg) return;
+        if (pushHistory && state.view === "dag" && state.dag.subgraphIdx !== null) {
+          state.dag.stack.push({
+            graphIdx: state.dag.graphIdx,
+            subgraphIdx: state.dag.subgraphIdx,
+            opStart: state.dag.opStart,
+            opEnd: state.dag.opEnd,
+            sliceLabel: state.dag.sliceLabel,
+          });
+        } else if (!pushHistory) {
+          state.dag.stack = [];
+        }
+        const totalOps = targetSg.operators.length;
+        const s = Math.max(0, startOp || 0);
+        const e = endOp !== null && endOp !== undefined ? Math.min(totalOps, endOp) : Math.min(totalOps, s + 120);
+        state.dag.graphIdx = graphIdx;
+        state.dag.subgraphIdx = targetSg.index;
+        state.dag.opStart = s;
+        state.dag.opEnd = Math.max(s, e);
+        state.dag.sliceLabel = label || ("Subgraph #" + targetSg.index + " [" + s + ".." + Math.max(s, e) + ")");
+        state.dag.selectedOp = null;
+        state.dag.zoom = 1;
+        state.dag.panX = 24;
+        state.dag.panY = 24;
+        state.view = "dag";
+        render();
+      }
+
+      function renderHeaderAndSidebar() {
+        document.getElementById("header-title").textContent = DATA.title || "LiteRT-LM Architecture Explorer";
+        document.getElementById("header-version").textContent = "parse-litertlm v" + (DATA.generator_version || "0.7.0");
+
+        const crumbs = document.getElementById("breadcrumbs");
+        crumbs.replaceChildren();
+        const addCrumb = (label, active, onClick) => {
+          if (crumbs.childNodes.length > 0) {
+            crumbs.appendChild(el("span", { class: "crumb-sep", text: "/" }));
+          }
+          crumbs.appendChild(el("button", {
+            type: "button",
+            class: "crumb-btn" + (active ? " active" : ""),
+            text: label,
+            onclick: onClick,
+          }));
+        };
+        addCrumb("L1 System Pipeline", state.view === "pipeline", () => { state.view = "pipeline"; render(); });
+        if (state.view === "layers" || state.view === "dag") {
+          const lm = REPORT.language_model;
+          addCrumb(lm ? ("L2 Layers (" + lmLayerCount(lm) + "L)") : "L2 Layers", state.view === "layers", () => { state.view = "layers"; render(); });
+        }
+        if (state.view === "dag") {
+          addCrumb("L3 " + (state.dag.sliceLabel || "Op DAG"), true, () => {});
+        }
+
+        const nav = document.getElementById("nav-list");
+        nav.replaceChildren();
+        const comps = (REPORT.pipeline && REPORT.pipeline.components) || [];
+        const lmLayers = (REPORT.language_model && REPORT.language_model.layers) || [];
+        const visLayers = (REPORT.vision_encoder && REPORT.vision_encoder.layers) || [];
+        const items = [
+          { id: "pipeline", label: "System Pipeline (L1)", count: String(comps.length) },
+          { id: "layers", label: "Layer Schedule (L2)", count: String(lmLayers.length + visLayers.length) },
+          { id: "dag", label: "Op DAG Explorer (L3)", count: String(GRAPHS.length) },
+          { id: "quant", label: "Quant & Memory", count: String(((REPORT.quantization_summary && REPORT.quantization_summary.buckets) || []).length) },
+          { id: "meta", label: "Metadata & HF Diff", count: REPORT.config_reconciliation ? String(REPORT.config_reconciliation.divergences) + " diff" : "" },
+        ];
+        for (const item of items) {
+          nav.appendChild(el("button", {
+            type: "button",
+            class: "nav-item" + (state.view === item.id ? " active" : ""),
+            onclick: () => {
+              state.view = item.id;
+              if (item.id === "dag" && state.dag.subgraphIdx === null && GRAPHS.length > 0) {
+                openDefaultDag();
+                return;
+              }
+              render();
+            },
+          }, [
+            el("span", { text: item.label }),
+            item.count ? el("span", { class: "nav-count", text: item.count }) : null,
+          ]));
+        }
+
+        const summary = document.getElementById("sidebar-summary");
+        summary.replaceChildren();
+        const addKv = (k, v) => {
+          summary.appendChild(el("dt", { text: k }));
+          summary.appendChild(el("dd", { text: v }));
+        };
+        if (REPORT.llm_metadata && REPORT.llm_metadata.model_type) addKv("Model type", REPORT.llm_metadata.model_type);
+        if (REPORT.file_size > 0) addKv("Container", fmtBytes(REPORT.file_size));
+        if (REPORT.quantization_summary) {
+          addKv("Weights", fmtBytes(REPORT.quantization_summary.total_unique_weight_bytes));
+          addKv("Est. params", fmtParams(REPORT.quantization_summary.total_estimated_params));
+        }
+        if (REPORT.language_model) {
+          const d = REPORT.language_model.dimensions || {};
+          addKv("LM layers", String(lmLayerCount(REPORT.language_model)));
+          if (d.hidden_size) addKv("Hidden", String(d.hidden_size));
+          if (d.vocab_size) addKv("Vocab", String(d.vocab_size));
+        }
+        if (REPORT.vision_encoder) {
+          addKv("Vision ViT", REPORT.vision_encoder.num_layers + "L");
+        }
+
+        const compBox = document.getElementById("sidebar-components");
+        compBox.replaceChildren();
+        comps.forEach((c, idx) => {
+          compBox.appendChild(el("button", {
+            type: "button",
+            class: "comp-chip",
+            onclick: () => {
+              state.selectedComponentIdx = idx;
+              inspectComponent(c);
+              if (c.role === "language_model" || c.role === "vision_encoder") {
+                state.view = "layers";
+                render();
+              } else {
+                const gIdx = findGraphForSection(c.section_index, c.role);
+                if (gIdx >= 0) {
+                  const g = GRAPHS[gIdx];
+                  openDagSlice(gIdx, g.canonical_subgraph, 0, 120, fmtRole(c.role) + " (#" + (c.section_index ?? 0) + ")", false);
+                }
+              }
+            },
+          }, [
+            el("div", { class: "comp-chip-head" }, [
+              el("span", { text: fmtRole(c.role) }),
+              el("span", { class: "mono", text: c.section_index !== null && c.section_index !== undefined ? "#" + c.section_index : "standalone" }),
+            ]),
+            el("div", { class: "comp-chip-sub", text: fmtBytes(c.weight_bytes) + " | " + fmtParams(c.estimated_params) + (c.backend_constraint ? " | " + c.backend_constraint : "") }),
+          ]));
+        });
+      }
+
+      function openDefaultDag() {
+        const lm = REPORT.language_model;
+        if (lm && lm.layers && lm.layers.length > 0) {
+          const gIdx = findGraphForSection(lm.section_index, "language_model");
+          if (gIdx >= 0) {
+            const l0 = lm.layers[0];
+            openDagSlice(gIdx, lm.canonical_subgraph, l0.op_range[0], l0.op_range[1], "LM Layer 0 [" + l0.op_range[0] + ".." + l0.op_range[1] + ")", false);
+            return;
+          }
+        }
+        if (GRAPHS.length > 0) {
+          const g = GRAPHS[0];
+          openDagSlice(0, g.canonical_subgraph, 0, 120, fmtRole(g.role) + " [0..120)", false);
+        }
+      }
+
+      function inspectComponent(c) {
+        const gIdx = findGraphForSection(c.section_index, c.role);
+        const g = gIdx >= 0 ? GRAPHS[gIdx] : null;
+        const card = el("div", { class: "inspector-card" }, [
+          el("h3", { class: "inspector-heading", text: fmtRole(c.role) }),
+          el("div", { class: "inspector-sub", text: (c.model_type || "standalone") + (c.section_index !== null && c.section_index !== undefined ? " (section #" + c.section_index + ")" : "") }),
+          el("dl", { class: "spec-kv" }, [
+            el("dt", { text: "Backend" }), el("dd", { text: c.backend_constraint || "default" }),
+            el("dt", { text: "Weights" }), el("dd", { text: fmtBytes(c.weight_bytes) }),
+            el("dt", { text: "Est. params" }), el("dd", { text: fmtParams(c.estimated_params) }),
+            el("dt", { text: "Subgraphs" }), el("dd", { text: g ? String(g.total_subgraphs) : "-" }),
+            el("dt", { text: "Operators" }), el("dd", { text: g ? String(g.total_ops) : "-" }),
+            el("dt", { text: "Signatures" }), el("dd", { text: (c.signatures || []).join(", ") || "-" }),
+          ]),
+          el("div", { class: "inspector-actions" }, [
+            (c.role === "language_model" || c.role === "vision_encoder")
+              ? el("button", { type: "button", class: "btn primary small", text: "Open Layer Schedule (L2)", onclick: () => { state.view = "layers"; render(); } })
+              : null,
+            gIdx >= 0
+              ? el("button", { type: "button", class: "btn small", text: "Inspect Op DAG (L3)", onclick: () => {
+                  const gr = GRAPHS[gIdx];
+                  openDagSlice(gIdx, gr.canonical_subgraph, 0, 120, fmtRole(c.role) + " [0..120)", false);
+                } })
+              : null,
+          ]),
+        ]);
+        const attrKeys = Object.keys(c.section_attributes || {});
+        const nodes = [card];
+        if (attrKeys.length > 0) {
+          const dl = el("dl", { class: "spec-kv" });
+          for (const k of attrKeys) {
+            dl.appendChild(el("dt", { text: k }));
+            dl.appendChild(el("dd", { text: JSON.stringify(c.section_attributes[k]) }));
+          }
+          nodes.push(el("div", { class: "inspector-card" }, [
+            el("h4", { class: "side-section-title", text: "Section attributes" }),
+            dl,
+          ]));
+        }
+        setInspector(nodes);
+      }
+
+      function renderPipelineView(main) {
+        const comps = (REPORT.pipeline && REPORT.pipeline.components) || [];
+        const edges = (REPORT.pipeline && REPORT.pipeline.edges) || [];
+
+        const stage = el("div", { class: "schematic-stage" });
+        const nodeW = 210;
+        const nodeH = 88;
+        const gapX = 56;
+        const gapY = 36;
+        const cols = Math.max(1, Math.min(4, comps.length));
+        const rows = Math.max(1, Math.ceil(comps.length / cols));
+        const svgW = Math.max(620, cols * nodeW + (cols - 1) * gapX + 64);
+        const svgH = Math.max(180, rows * nodeH + (rows - 1) * gapY + 72);
+
+        const svg = svgEl("svg", {
+          width: svgW,
+          height: svgH,
+          viewBox: "0 0 " + svgW + " " + svgH,
+          role: "img",
+          "aria-label": "Level 1 System Pipeline Diagram",
+        });
+
+        const defs = svgEl("defs");
+        const marker = svgEl("marker", {
+          id: "pipe-arrow",
+          viewBox: "0 0 10 10",
+          refX: "8",
+          refY: "5",
+          markerWidth: "6",
+          markerHeight: "6",
+          orient: "auto-start-reverse",
+        }, [svgEl("path", { d: "M 0 1 L 10 5 L 0 9 z", fill: "var(--border-strong)" })]);
+        defs.appendChild(marker);
+        svg.appendChild(defs);
+
+        const positions = new Map();
+        const roleColor = (role) => {
+          if (role === "language_model") return ["var(--accent-lm)", "var(--accent-lm-soft)"];
+          if (role === "vision_encoder" || role === "vision_adapter" || role === "end_of_vision") return ["var(--accent-vis)", "var(--accent-vis-soft)"];
+          if (role === "audio_encoder" || role === "audio_frontend" || role === "audio_adapter" || role === "end_of_audio") return ["var(--accent-gdn)", "var(--accent-gdn-soft)"];
+          if (role === "per_layer_embedder" || role === "mtp_drafter") return ["var(--accent-ffn)", "var(--accent-ffn-soft)"];
+          return ["var(--border-strong)", "var(--well)"];
+        };
+
+        comps.forEach((c, idx) => {
+          const col = idx % cols;
+          const row = Math.floor(idx / cols);
+          const x = 32 + col * (nodeW + gapX);
+          const y = 32 + row * (nodeH + gapY);
+          const label = (c.section_index !== null && c.section_index !== undefined && c.model_type)
+            ? c.model_type + " (#" + c.section_index + ")"
+            : (c.model_type || "standalone");
+          positions.set(label, { x, y, c, idx });
+        });
+
+        for (const e of edges) {
+          const a = positions.get(e.from_component);
+          const b = positions.get(e.to_component);
+          if (!a || !b) continue;
+          const x1 = a.x + nodeW;
+          const y1 = a.y + nodeH / 2;
+          const x2 = b.x;
+          const y2 = b.y + nodeH / 2;
+          const mx = (x1 + x2) / 2;
+          const pathD = a.y === b.y
+            ? ("M " + x1 + " " + y1 + " C " + mx + " " + y1 + ", " + mx + " " + y2 + ", " + x2 + " " + y2)
+            : ("M " + (a.x + nodeW / 2) + " " + (a.y + nodeH) + " C " + (a.x + nodeW / 2) + " " + ((a.y + nodeH + b.y) / 2) + ", " + (b.x + nodeW / 2) + " " + ((a.y + nodeH + b.y) / 2) + ", " + (b.x + nodeW / 2) + " " + b.y);
+          svg.appendChild(svgEl("path", {
+            d: pathD,
+            fill: "none",
+            stroke: "var(--border-strong)",
+            "stroke-width": "1.6",
+            "marker-end": "url(#pipe-arrow)",
+          }));
+        }
+
+        comps.forEach((c, idx) => {
+          const col = idx % cols;
+          const row = Math.floor(idx / cols);
+          const x = 32 + col * (nodeW + gapX);
+          const y = 32 + row * (nodeH + gapY);
+          const [stroke, fill] = roleColor(c.role);
+          const g = svgEl("g", {
+            class: "svg-node" + (state.selectedComponentIdx === idx ? " selected" : ""),
+            tabindex: "0",
+            role: "button",
+            "aria-label": c.role + " component",
+            onclick: () => {
+              state.selectedComponentIdx = idx;
+              inspectComponent(c);
+            },
+            ondblclick: () => {
+              if (c.role === "language_model" || c.role === "vision_encoder") {
+                state.view = "layers";
+                render();
+              } else {
+                const gIdx = findGraphForSection(c.section_index, c.role);
+                if (gIdx >= 0) openDagSlice(gIdx, GRAPHS[gIdx].canonical_subgraph, 0, 120, fmtRole(c.role), false);
+              }
+            },
+          });
+          g.addEventListener("keydown", (ev) => {
+            if (ev.key === "Enter" || ev.key === " ") {
+              ev.preventDefault();
+              state.selectedComponentIdx = idx;
+              inspectComponent(c);
+            }
+          });
+          const gMatch = findGraphForSection(c.section_index, c.role);
+          const gObj = gMatch >= 0 ? GRAPHS[gMatch] : null;
+          g.appendChild(svgEl("rect", {
+            class: "node-box",
+            x, y, width: nodeW, height: nodeH, rx: 6,
+            fill: "var(--surface)",
+            stroke,
+            "stroke-width": "1.6",
+          }));
+          g.appendChild(svgEl("rect", { x, y, width: nodeW, height: 24, rx: 6, fill }));
+          g.appendChild(svgEl("rect", { x, y: y + 18, width: nodeW, height: 6, fill }));
+          g.appendChild(svgEl("text", {
+            x: x + 10, y: y + 16, fill: stroke, "font-size": "11.5", "font-weight": "700",
+            text: fmtRole(c.role) + (c.section_index !== null && c.section_index !== undefined ? " #" + c.section_index : ""),
+          }));
+          g.appendChild(svgEl("text", {
+            x: x + 10, y: y + 43, fill: "var(--ink)", "font-size": "11", "font-family": "var(--font-mono)",
+            text: fmtBytes(c.weight_bytes) + "  |  " + fmtParams(c.estimated_params),
+          }));
+          g.appendChild(svgEl("text", {
+            x: x + 10, y: y + 61, fill: "var(--ink-muted)", "font-size": "10.5", "font-family": "var(--font-mono)",
+            text: (gObj ? (gObj.total_subgraphs + " sg, " + gObj.total_ops + " ops") : ((c.signatures || []).length + " sigs")) + (c.backend_constraint ? " [" + c.backend_constraint + "]" : ""),
+          }));
+          g.appendChild(svgEl("text", {
+            x: x + 10, y: y + 77, fill: "var(--ink-faint)", "font-size": "10",
+            text: (c.role === "language_model" || c.role === "vision_encoder") ? "Double-click to open L2 layers" : "Double-click to open L3 ops",
+          }));
+          svg.appendChild(g);
+        });
+
+        stage.appendChild(svg);
+
+        const strip = el("div", { class: "spec-strip" });
+        const addCell = (label, val, note) => {
+          strip.appendChild(el("div", { class: "spec-cell" }, [
+            el("div", { class: "spec-cell-label", text: label }),
+            el("div", { class: "spec-cell-val", text: val }),
+            note ? el("div", { class: "spec-cell-note", text: note }) : null,
+          ]));
+        };
+        const qs = REPORT.quantization_summary || {};
+        addCell("Active components", String(comps.length), (REPORT.unselected_variants || []).length + " unselected variants");
+        addCell("Total weights", fmtBytes(qs.total_unique_weight_bytes || 0), fmtParams(qs.total_estimated_params || 0) + " est. params");
+        if (REPORT.language_model) {
+          const lm = REPORT.language_model;
+          const d = lm.dimensions || {};
+          addCell("LM backbone", lmLayerCount(lm) + " layers", "d=" + (d.hidden_size || "-") + ", V=" + (d.vocab_size || "-"));
+        }
+        if (REPORT.memory_estimate && REPORT.memory_estimate.context_estimates && REPORT.memory_estimate.context_estimates.length > 0) {
+          const lastPt = REPORT.memory_estimate.context_estimates[REPORT.memory_estimate.context_estimates.length - 1];
+          addCell("Footprint @" + lastPt.context_length + " ctx", fmtBytes(lastPt.total_estimated_bytes), "state " + fmtBytes(lastPt.total_state_bytes));
+        }
+
+        main.appendChild(el("section", { class: "panel" }, [
+          el("div", { class: "panel-header" }, [
+            el("div", {}, [
+              el("h2", { class: "panel-title", text: "Level 1: System Pipeline" }),
+              el("div", { class: "panel-subtitle", text: "Click a component to inspect metadata; double-click to drill down into layers or ops" }),
+            ]),
+            REPORT.language_model
+              ? el("button", { type: "button", class: "btn primary small", text: "Explore LM Layers (L2)", onclick: () => { state.view = "layers"; render(); } })
+              : null,
+          ]),
+          stage,
+          strip,
+        ]));
+
+        if (edges.length > 0) {
+          const tbody = el("tbody");
+          for (const e of edges) {
+            tbody.appendChild(el("tr", {}, [
+              el("td", { class: "mono", text: e.from_component + "." + e.from_port }),
+              el("td", { class: "mono", text: e.to_component + "." + e.to_port }),
+              el("td", { class: "mono", text: e.dtype }),
+              el("td", { class: "mono", text: fmtShape(e.shape) }),
+            ]));
+          }
+          main.appendChild(el("section", { class: "panel" }, [
+            el("div", { class: "panel-header" }, [el("h2", { class: "panel-title", text: "Cross-component pipeline edges" })]),
+            el("div", { class: "table-wrap" }, [
+              el("table", {}, [
+                el("thead", {}, [el("tr", {}, [
+                  el("th", { text: "Producer port" }),
+                  el("th", { text: "Consumer port" }),
+                  el("th", { text: "Dtype" }),
+                  el("th", { text: "Shape" }),
+                ])]),
+                tbody,
+              ]),
+            ]),
+          ]));
+        }
+
+        if (REPORT.unselected_variants && REPORT.unselected_variants.length > 0) {
+          const tbody = el("tbody");
+          for (const v of REPORT.unselected_variants) {
+            tbody.appendChild(el("tr", {}, [
+              el("td", { text: v.role }),
+              el("td", { class: "mono", text: v.section_index !== null && v.section_index !== undefined ? "#" + v.section_index : "-" }),
+              el("td", { class: "mono", text: v.model_type || "-" }),
+              el("td", { class: "mono", text: v.backend_constraint || "-" }),
+            ]));
+          }
+          main.appendChild(el("section", { class: "panel" }, [
+            el("div", { class: "panel-header" }, [el("h2", { class: "panel-title", text: "Unselected same-role backend variants" })]),
+            el("div", { class: "table-wrap" }, [
+              el("table", {}, [
+                el("thead", {}, [el("tr", {}, [
+                  el("th", { text: "Role" }),
+                  el("th", { text: "Section" }),
+                  el("th", { text: "Model type" }),
+                  el("th", { text: "Backend" }),
+                ])]),
+                tbody,
+              ]),
+            ]),
+          ]));
+        }
+      }
+
+      function layerTileClass(layer) {
+        const mk = layer.mixer && layer.mixer.kind;
+        const fk = layer.ffn && layer.ffn.kind;
+        const shared = layer.mixer && layer.mixer.kv_cache && layer.mixer.kv_cache.shared_from_layer !== null && layer.mixer.kv_cache.shared_from_layer !== undefined;
+        let cls = "layer-tile";
+        if (mk === "gated_delta_net") cls += " kind-gdn";
+        else if (mk === "sliding_window_attention") cls += " kind-swa";
+        else if (fk === "mo_e") cls += " kind-moe";
+        else cls += " kind-attn";
+        if (shared) cls += " kind-shared";
+        return cls;
+      }
+
+      function inspectLayer(lm, layer) {
+        const gIdx = findGraphForSection(lm.section_index, "language_model");
+        const nodes = [];
+        const actions = el("div", { class: "inspector-actions" });
+        if (gIdx >= 0) {
+          actions.appendChild(el("button", {
+            type: "button",
+            class: "btn primary small",
+            text: "Open Full Layer DAG [" + layer.op_range[0] + ".." + layer.op_range[1] + ")",
+            onclick: () => openDagSlice(gIdx, lm.canonical_subgraph, layer.op_range[0], layer.op_range[1], "LM Layer " + layer.layer_index + " [" + layer.op_range[0] + ".." + layer.op_range[1] + ")", false),
+          }));
+          if (layer.mixer && layer.mixer.op_range) {
+            actions.appendChild(el("button", {
+              type: "button",
+              class: "btn small",
+              text: "Zoom Mixer [" + layer.mixer.op_range[0] + ".." + layer.mixer.op_range[1] + ")",
+              onclick: () => openDagSlice(gIdx, lm.canonical_subgraph, layer.mixer.op_range[0], layer.mixer.op_range[1], "Layer " + layer.layer_index + " Mixer", false),
+            }));
+          }
+          if (layer.ffn && layer.ffn.op_range) {
+            actions.appendChild(el("button", {
+              type: "button",
+              class: "btn small",
+              text: "Zoom FFN [" + layer.ffn.op_range[0] + ".." + layer.ffn.op_range[1] + ")",
+              onclick: () => openDagSlice(gIdx, lm.canonical_subgraph, layer.ffn.op_range[0], layer.ffn.op_range[1], "Layer " + layer.layer_index + " FFN", false),
+            }));
+          }
+        }
+
+        const dl = el("dl", { class: "spec-kv" });
+        const kv = (k, v) => { dl.appendChild(el("dt", { text: k })); dl.appendChild(el("dd", { text: String(v) })); };
+        kv("Pattern", layer.pattern_tag);
+        kv("Op range", "[" + layer.op_range[0] + ", " + layer.op_range[1] + ")");
+        kv("Weight bytes", fmtBytes(layer.weight_bytes));
+        kv("Est. params", fmtParams(layer.estimated_params));
+        if (layer.mixer) {
+          kv("Mixer", layer.mixer.kind);
+          if (layer.mixer.num_heads) kv("Heads (Q/KV)", layer.mixer.num_heads + " / " + (layer.mixer.num_kv_heads || "-"));
+          if (layer.mixer.head_dim) kv("Head dim", layer.mixer.head_dim);
+          if (layer.mixer.kv_cache) {
+            const kvc = layer.mixer.kv_cache;
+            const sharedTxt = kvc.shared_from_layer !== null && kvc.shared_from_layer !== undefined ? " (shared from L" + kvc.shared_from_layer + ")" : "";
+            kv("KV state", kvc.state_type + sharedTxt);
+            if (kvc.cache_size) kv("KV capacity", kvc.cache_size);
+          }
+          if (layer.mixer.rope && layer.mixer.rope.max_timescale) kv("RoPE max_timescale", layer.mixer.rope.max_timescale);
+          if (layer.mixer.gated_delta) {
+            const g = layer.mixer.gated_delta;
+            kv("GDN heads/dim", (g.num_v_heads || "-") + "x" + (g.head_dim || "-") + " conv=" + (g.conv_kernel || "-"));
+          }
+        }
+        if (layer.ffn) {
+          kv("FFN", layer.ffn.kind);
+          if (layer.ffn.intermediate_size) kv("FFN dim", layer.ffn.intermediate_size);
+          if (layer.ffn.moe) {
+            kv("MoE experts", (layer.ffn.moe.num_experts || "-") + " (active=" + (layer.ffn.moe.num_active_experts || "-") + ")");
+          }
+        }
+
+        nodes.push(el("div", { class: "inspector-card" }, [
+          el("h3", { class: "inspector-heading", text: "Transformer Layer " + layer.layer_index }),
+          el("div", { class: "inspector-sub", text: (layer.weight_quant_schemes || []).join(", ") || "no quantized weights" }),
+          actions,
+          dl,
+        ]));
+
+        const projs = []
+          .concat((layer.mixer && layer.mixer.projections) || [])
+          .concat((layer.ffn && layer.ffn.projections) || []);
+        if (projs.length > 0) {
+          const card = el("div", { class: "inspector-card" }, [
+            el("h4", { class: "side-section-title", text: "Projections (" + projs.length + ")" }),
+          ]);
+          for (const p of projs) {
+            card.appendChild(el("div", { class: "tensor-row" }, [
+              el("div", { class: "tensor-row-head" }, [
+                el("span", { text: p.role }),
+                el("span", { text: fmtBytes(p.weight_bytes) }),
+              ]),
+              el("div", { class: "tensor-row-meta", text: fmtShape(p.weight_shape) + " | " + p.quant }),
+            ]));
+          }
+          nodes.push(card);
+        }
+        setInspector(nodes);
+      }
+
+      function renderLayersView(main) {
+        const lm = REPORT.language_model;
+        const vis = REPORT.vision_encoder;
+        const q = state.search.trim().toLowerCase();
+
+        if (lm) {
+          const strip = el("div", { class: "schedule-strip" });
+          for (const layer of lm.layers || []) {
+            const tile = el("button", {
+              type: "button",
+              class: layerTileClass(layer) + (state.selectedLayer === layer.layer_index ? " selected" : ""),
+              title: "Layer " + layer.layer_index + ": " + layer.pattern_tag,
+              onclick: () => {
+                state.selectedLayer = layer.layer_index;
+                inspectLayer(lm, layer);
+                render();
+              },
+              ondblclick: () => {
+                const gIdx = findGraphForSection(lm.section_index, "language_model");
+                if (gIdx >= 0) openDagSlice(gIdx, lm.canonical_subgraph, layer.op_range[0], layer.op_range[1], "LM Layer " + layer.layer_index, false);
+              },
+            }, [el("span", { text: "L" + layer.layer_index })]);
+            strip.appendChild(tile);
+          }
+
+          const legend = el("div", { class: "legend" }, [
+            el("span", {}, [el("span", { class: "legend-dot", style: "background:var(--accent-lm)" }), "Global Attention"]),
+            el("span", {}, [el("span", { class: "legend-dot", style: "background:var(--accent-vis)" }), "Sliding Window"]),
+            el("span", {}, [el("span", { class: "legend-dot", style: "background:var(--accent-gdn)" }), "GatedDeltaNet / Linear"]),
+            el("span", {}, [el("span", { class: "legend-dot", style: "background:var(--accent-ffn)" }), "Sparse MoE"]),
+            el("span", { text: "Dashed border = KV-Shared" }),
+          ]);
+
+          const tbody = el("tbody");
+          const gIdx = findGraphForSection(lm.section_index, "language_model");
+          for (const layer of lm.layers || []) {
+            const hay = ("layer " + layer.layer_index + " " + layer.pattern_tag + " " + (layer.weight_quant_schemes || []).join(" ")).toLowerCase();
+            if (q && !hay.includes(q)) continue;
+            const tr = el("tr", {
+              class: "clickable" + (state.selectedLayer === layer.layer_index ? " selected-row" : ""),
+              onclick: () => {
+                state.selectedLayer = layer.layer_index;
+                inspectLayer(lm, layer);
+                render();
+              },
+            }, [
+              el("td", { class: "mono", text: "L" + layer.layer_index }),
+              el("td", {}, [el("span", { class: "badge", text: layer.pattern_tag })]),
+              el("td", { class: "mono", text: layer.mixer ? (layer.mixer.kind + (layer.mixer.num_heads ? " (" + layer.mixer.num_heads + "/" + (layer.mixer.num_kv_heads || "-") + "x" + (layer.mixer.head_dim || "-") + ")" : "")) : "-" }),
+              el("td", { class: "mono", text: layer.ffn ? (layer.ffn.kind + (layer.ffn.moe ? " " + (layer.ffn.moe.num_experts || "-") + "E/top" + (layer.ffn.moe.num_active_experts || "-") : (layer.ffn.intermediate_size ? " (" + layer.ffn.intermediate_size + ")" : ""))) : "-" }),
+              el("td", { class: "num", text: fmtBytes(layer.weight_bytes) }),
+              el("td", { class: "mono", text: "[" + layer.op_range[0] + ".." + layer.op_range[1] + ")" }),
+              el("td", {}, [
+                gIdx >= 0 ? el("button", {
+                  type: "button",
+                  class: "btn small",
+                  text: "Zoom L3",
+                  onclick: (ev) => {
+                    ev.stopPropagation();
+                    openDagSlice(gIdx, lm.canonical_subgraph, layer.op_range[0], layer.op_range[1], "LM Layer " + layer.layer_index + " [" + layer.op_range[0] + ".." + layer.op_range[1] + ")", false);
+                  },
+                }) : null,
+              ]),
+            ]);
+            tbody.appendChild(tr);
+          }
+
+          main.appendChild(el("section", { class: "panel" }, [
+            el("div", { class: "panel-header" }, [
+              el("div", {}, [
+                el("h2", { class: "panel-title", text: "Level 2: Language Model Layer Schedule (" + lmLayerCount(lm) + " layers)" }),
+                el("div", { class: "panel-subtitle", text: "Signature: " + lm.canonical_signature + " (subgraph #" + lm.canonical_subgraph + ") — click a row to inspect or Zoom L3 for op DAG" }),
+              ]),
+            ]),
+            el("div", { class: "panel-body" }, [
+              legend,
+              strip,
+              el("div", { class: "table-wrap" }, [
+                el("table", {}, [
+                  el("thead", {}, [el("tr", {}, [
+                    el("th", { text: "Layer" }),
+                    el("th", { text: "Pattern" }),
+                    el("th", { text: "Mixer" }),
+                    el("th", { text: "FFN" }),
+                    el("th", { class: "num", text: "Weights" }),
+                    el("th", { text: "Op anchor" }),
+                    el("th", { text: "Drill-down" }),
+                  ])]),
+                  tbody,
+                ]),
+              ]),
+            ]),
+          ]));
+        }
+
+        if (vis) {
+          const vgIdx = findGraphForSection(vis.section_index, "vision_encoder");
+          const tbody = el("tbody");
+          for (const vl of vis.layers || []) {
+            tbody.appendChild(el("tr", { class: "clickable" }, [
+              el("td", { class: "mono", text: "ViT L" + vl.layer_index }),
+              el("td", { class: "mono", text: "[" + vl.attn_op_range[0] + ".." + vl.attn_op_range[1] + ")" }),
+              el("td", { class: "mono", text: vl.mlp_op_range ? "[" + vl.mlp_op_range[0] + ".." + vl.mlp_op_range[1] + ")" : "-" }),
+              el("td", { class: "mono", text: "[" + vl.op_range[0] + ".." + vl.op_range[1] + ")" }),
+              el("td", {}, [
+                vgIdx >= 0 ? el("button", {
+                  type: "button",
+                  class: "btn small",
+                  text: "Zoom L3",
+                  onclick: () => openDagSlice(vgIdx, vis.canonical_subgraph, vl.op_range[0], vl.op_range[1], "ViT Layer " + vl.layer_index, false),
+                }) : null,
+              ]),
+            ]));
+          }
+          main.appendChild(el("section", { class: "panel" }, [
+            el("div", { class: "panel-header" }, [
+              el("h2", { class: "panel-title", text: "Vision Encoder (" + vis.num_layers + " ViT layers, hidden=" + (vis.hidden_size || "-") + ", heads=" + (vis.num_heads || "-") + ")" }),
+            ]),
+            el("div", { class: "table-wrap" }, [
+              el("table", {}, [
+                el("thead", {}, [el("tr", {}, [
+                  el("th", { text: "Layer" }),
+                  el("th", { text: "Attention ops" }),
+                  el("th", { text: "MLP ops" }),
+                  el("th", { text: "Full range" }),
+                  el("th", { text: "Drill-down" }),
+                ])]),
+                tbody,
+              ]),
+            ]),
+          ]));
+        }
+
+        if (!lm && !vis) {
+          main.appendChild(el("div", { class: "panel" }, [
+            el("div", { class: "panel-body", text: "No Transformer layers were recovered for this model. Use the Op DAG Explorer (L3) to inspect raw subgraphs directly." }),
+          ]));
+        }
+      }
+
+      function opAccent(op) {
+        if (op.composite_name) return ["var(--accent-vis)", "var(--accent-vis-soft)"];
+        const n = op.op || "";
+        if (n.includes("CUSTOM") || n.includes("DISPATCH")) return ["var(--accent-audit)", "var(--accent-audit-soft)"];
+        if (n === "FULLY_CONNECTED" || n === "BATCH_MATMUL" || n === "CONV_2D" || n === "DEPTHWISE_CONV_2D") return ["var(--accent-lm)", "var(--accent-lm-soft)"];
+        if (n === "SOFTMAX" || n === "GELU" || n === "LOGISTIC" || n === "SILU" || n === "TANH" || n === "RSQRT") return ["var(--accent-ffn)", "var(--accent-ffn-soft)"];
+        if (n === "ADD" || n === "MUL" || n === "SUB") return ["var(--accent-gdn)", "var(--accent-gdn-soft)"];
+        return ["var(--border-strong)", "var(--well)"];
+      }
+
+      function inspectOp(graph, sg, op) {
+        const tByIdx = new Map((sg.tensors || []).map((t) => [t.i, t]));
+        const nodes = [];
+        const actions = el("div", { class: "inspector-actions" });
+        if (op.decomp_sg !== null && op.decomp_sg !== undefined) {
+          const targetSg = findSubgraph(graph, op.decomp_sg);
+          if (targetSg) {
+            actions.appendChild(el("button", {
+              type: "button",
+              class: "btn primary small",
+              text: "Drill into composite sg #" + op.decomp_sg + " (" + targetSg.operators.length + " ops)",
+              onclick: () => openDagSlice(state.dag.graphIdx, op.decomp_sg, 0, Math.min(targetSg.operators.length, 160), (op.composite_name || "composite") + " (sg #" + op.decomp_sg + ")", true),
+            }));
+          }
+        }
+        for (const refIdx of op.subgraph_refs || []) {
+          if (refIdx === op.decomp_sg) continue;
+          const targetSg = findSubgraph(graph, refIdx);
+          if (targetSg) {
+            actions.appendChild(el("button", {
+              type: "button",
+              class: "btn small",
+              text: "Open referenced sg #" + refIdx,
+              onclick: () => openDagSlice(state.dag.graphIdx, refIdx, 0, Math.min(targetSg.operators.length, 160), "Subgraph #" + refIdx, true),
+            }));
+          }
+        }
+
+        const dl = el("dl", { class: "spec-kv" });
+        dl.appendChild(el("dt", { text: "Op index" })); dl.appendChild(el("dd", { text: "#" + op.i }));
+        dl.appendChild(el("dt", { text: "Op name" })); dl.appendChild(el("dd", { text: op.op }));
+        if (op.composite_name) {
+          dl.appendChild(el("dt", { text: "Composite" })); dl.appendChild(el("dd", { text: op.composite_name }));
+        }
+        nodes.push(el("div", { class: "inspector-card" }, [
+          el("h3", { class: "inspector-heading", text: op.name || op.op }),
+          el("div", { class: "inspector-sub", text: "Subgraph #" + sg.index + (sg.name ? " (" + sg.name + ")" : "") }),
+          actions.childNodes.length > 0 ? actions : null,
+          dl,
+        ]));
+
+        const attrEntries = Object.entries(op.attrs || {});
+        if (attrEntries.length > 0) {
+          const adl = el("dl", { class: "spec-kv" });
+          for (const [k, v] of attrEntries) {
+            adl.appendChild(el("dt", { text: k }));
+            adl.appendChild(el("dd", { text: typeof v === "string" ? v : JSON.stringify(v) }));
+          }
+          nodes.push(el("div", { class: "inspector-card" }, [
+            el("h4", { class: "side-section-title", text: "Attributes" }),
+            adl,
+          ]));
+        }
+
+        const renderTensorList = (title, indices) => {
+          const card = el("div", { class: "inspector-card" }, [
+            el("h4", { class: "side-section-title", text: title + " (" + indices.length + ")" }),
+          ]);
+          for (const idx of indices) {
+            if (idx === null || idx === undefined) {
+              card.appendChild(el("div", { class: "tensor-row", text: "optional (none)" }));
+              continue;
+            }
+            const t = tByIdx.get(idx);
+            if (!t) continue;
+            const metaParts = [t.dtype, fmtShape(t.shape), t.role];
+            if (t.quant) metaParts.push(t.quant);
+            if (t.storage_bytes > 0) metaParts.push(t.storage_kind + " " + fmtBytes(t.storage_bytes));
+            if (t.inline_value) metaParts.push("val=" + t.inline_value);
+            card.appendChild(el("div", { class: "tensor-row" }, [
+              el("div", { class: "tensor-row-head" }, [
+                el("span", { text: "t" + t.i + (t.name ? " " + t.name : "") }),
+              ]),
+              el("div", { class: "tensor-row-meta", text: metaParts.join(" | ") }),
+            ]));
+          }
+          return card;
+        };
+
+        nodes.push(renderTensorList("Inputs", op.inputs || []));
+        nodes.push(renderTensorList("Outputs", op.outputs || []));
+        setInspector(nodes);
+      }
+
+      function renderDagView(main) {
+        main.classList.add("dag-mode");
+        if (GRAPHS.length === 0) {
+          main.classList.remove("dag-mode");
+          main.appendChild(el("div", { class: "panel" }, [el("div", { class: "panel-body", text: "No subgraph data embedded in this report." })]));
+          return;
+        }
+        const graph = GRAPHS[state.dag.graphIdx] || GRAPHS[0];
+        const sg = findSubgraph(graph, state.dag.subgraphIdx !== null ? state.dag.subgraphIdx : graph.canonical_subgraph);
+        if (!sg) return;
+        state.dag.subgraphIdx = sg.index;
+
+        const shell = el("div", { class: "dag-shell" });
+        const toolbar = el("div", { class: "dag-toolbar" });
+
+        if (state.dag.stack.length > 0) {
+          toolbar.appendChild(el("button", {
+            type: "button",
+            class: "btn small",
+            text: "Back (" + state.dag.stack.length + ")",
+            onclick: () => {
+              const prev = state.dag.stack.pop();
+              if (prev) {
+                Object.assign(state.dag, prev);
+                state.dag.selectedOp = null;
+                render();
+              }
+            },
+          }));
+        }
+
+        const compSelect = el("select", { "aria-label": "Select component" });
+        GRAPHS.forEach((g, idx) => {
+          compSelect.appendChild(el("option", {
+            value: idx,
+            selected: idx === state.dag.graphIdx ? "selected" : null,
+            text: g.role + (g.section_index !== null && g.section_index !== undefined ? " #" + g.section_index : ""),
+          }));
+        });
+        compSelect.addEventListener("change", () => {
+          const nextIdx = Number(compSelect.value);
+          const ng = GRAPHS[nextIdx];
+          openDagSlice(nextIdx, ng.canonical_subgraph, 0, 120, ng.role + " [0..120)", false);
+        });
+        toolbar.appendChild(compSelect);
+
+        const sgSelect = el("select", { "aria-label": "Select subgraph" });
+        for (const s of graph.subgraphs || []) {
+          sgSelect.appendChild(el("option", {
+            value: s.index,
+            selected: s.index === sg.index ? "selected" : null,
+            text: "sg #" + s.index + (s.name ? " (" + s.name + ")" : "") + " [" + s.operators.length + " ops]",
+          }));
+        }
+        sgSelect.addEventListener("change", () => {
+          const nextSg = Number(sgSelect.value);
+          openDagSlice(state.dag.graphIdx, nextSg, 0, 120, "sg #" + nextSg, false);
+        });
+        toolbar.appendChild(sgSelect);
+
+        const sliceSelect = el("select", { "aria-label": "Select layer slice" });
+        sliceSelect.appendChild(el("option", { value: "", text: "Jump to layer..." }));
+        const lm = REPORT.language_model;
+        if (lm && graph.section_index === lm.section_index && sg.index === lm.canonical_subgraph) {
+          for (const l of lm.layers || []) {
+            sliceSelect.appendChild(el("option", {
+              value: l.op_range[0] + ".." + l.op_range[1],
+              text: "Layer " + l.layer_index + " [" + l.op_range[0] + ".." + l.op_range[1] + ") " + l.pattern_tag,
+            }));
+          }
+        }
+        const vis = REPORT.vision_encoder;
+        if (vis && graph.section_index === vis.section_index && sg.index === vis.canonical_subgraph) {
+          for (const l of vis.layers || []) {
+            sliceSelect.appendChild(el("option", {
+              value: l.op_range[0] + ".." + l.op_range[1],
+              text: "ViT Layer " + l.layer_index + " [" + l.op_range[0] + ".." + l.op_range[1] + ")",
+            }));
+          }
+        }
+        sliceSelect.addEventListener("change", () => {
+          const val = sliceSelect.value;
+          if (!val) return;
+          const parts = val.split("..").map(Number);
+          openDagSlice(state.dag.graphIdx, sg.index, parts[0], parts[1], sliceSelect.options[sliceSelect.selectedIndex].textContent, false);
+        });
+        if (sliceSelect.options.length > 1) toolbar.appendChild(sliceSelect);
+
+        const rangeInput = el("input", {
+          type: "text",
+          value: state.dag.opStart + ".." + state.dag.opEnd,
+          style: "width: 96px;",
+          "aria-label": "Operator range start..end",
+        });
+        const applyRange = () => {
+          const m = rangeInput.value.trim().match(/^(\d+)\s*\.\.\s*(\d+)$/);
+          if (!m) return;
+          const s = Number(m[1]);
+          const e = Math.min(sg.operators.length, Math.max(s + 1, Number(m[2])));
+          openDagSlice(state.dag.graphIdx, sg.index, s, e, "sg #" + sg.index + " [" + s + ".." + e + ")", false);
+        };
+        rangeInput.addEventListener("keydown", (ev) => { if (ev.key === "Enter") applyRange(); });
+        toolbar.appendChild(rangeInput);
+        toolbar.appendChild(el("button", { type: "button", class: "btn small", text: "Slice", onclick: applyRange }));
+
+        const wCheck = el("input", { type: "checkbox", checked: state.dag.showWeights ? "checked" : null });
+        wCheck.addEventListener("change", () => { state.dag.showWeights = wCheck.checked; render(); });
+        toolbar.appendChild(el("label", {}, [wCheck, "Weights"]));
+
+        const q = state.search.trim().toLowerCase();
+        const slicedOps = sg.operators.filter((o) => {
+          if (o.i < state.dag.opStart || o.i >= state.dag.opEnd) return false;
+          if (q && !(o.name || o.op).toLowerCase().includes(q) && !(o.composite_name || "").toLowerCase().includes(q)) return false;
+          return true;
+        });
+
+        const MAX_RENDER = 260;
+        const visibleOps = slicedOps.slice(0, MAX_RENDER);
+        const opByIdx = new Map(visibleOps.map((o) => [o.i, o]));
+        const tByIdx = new Map((sg.tensors || []).map((t) => [t.i, t]));
+
+        // Map tensor -> producing op inside visible slice
+        const producerInSlice = new Map();
+        for (const o of visibleOps) {
+          for (const outT of o.outputs || []) {
+            if (outT !== null && outT !== undefined) producerInSlice.set(outT, o.i);
+          }
+        }
+
+        // Compute topological layers (longest path from inputs)
+        const rank = new Map();
+        const inEdges = new Map();
+        const outEdges = new Map();
+        for (const o of visibleOps) {
+          inEdges.set(o.i, []);
+          outEdges.set(o.i, []);
+        }
+        const edges = [];
+        for (const o of visibleOps) {
+          for (const inT of o.inputs || []) {
+            if (inT === null || inT === undefined) continue;
+            const srcOp = producerInSlice.get(inT);
+            if (srcOp !== undefined && srcOp !== o.i) {
+              inEdges.get(o.i).push(srcOp);
+              outEdges.get(srcOp).push(o.i);
+              edges.push({ from: srcOp, to: o.i, tensor: inT });
+            }
+          }
+        }
+        for (const o of visibleOps) {
+          let r = 0;
+          for (const src of inEdges.get(o.i)) {
+            r = Math.max(r, (rank.get(src) || 0) + 1);
+          }
+          rank.set(o.i, r);
+        }
+
+        const layers = new Map();
+        let maxRank = 0;
+        for (const o of visibleOps) {
+          const r = rank.get(o.i) || 0;
+          maxRank = Math.max(maxRank, r);
+          if (!layers.has(r)) layers.set(r, []);
+          layers.get(r).push(o);
+        }
+
+        // One barycenter sweep to reduce crossings
+        const orderX = new Map();
+        for (let r = 0; r <= maxRank; r++) {
+          const row = layers.get(r) || [];
+          if (r > 0) {
+            row.sort((a, b) => {
+              const avg = (op) => {
+                const preds = inEdges.get(op.i) || [];
+                if (preds.length === 0) return op.i;
+                return preds.reduce((acc, p) => acc + (orderX.get(p) ?? 0), 0) / preds.length;
+              };
+              return avg(a) - avg(b);
+            });
+          }
+          row.forEach((o, idx) => orderX.set(o.i, idx));
+        }
+
+        const nodeW = 204;
+        const nodeH = 54;
+        const colGap = 28;
+        const rowGap = 42;
+        const pos = new Map();
+        let maxCols = 1;
+        for (let r = 0; r <= maxRank; r++) {
+          const row = layers.get(r) || [];
+          maxCols = Math.max(maxCols, row.length);
+        }
+        const totalW = Math.max(760, maxCols * (nodeW + colGap) + 80);
+        const totalH = Math.max(420, (maxRank + 1) * (nodeH + rowGap) + 80);
+
+        for (let r = 0; r <= maxRank; r++) {
+          const row = layers.get(r) || [];
+          const rowW = row.length * nodeW + Math.max(0, row.length - 1) * colGap;
+          const startX = Math.max(32, (totalW - rowW) / 2);
+          const y = 32 + r * (nodeH + rowGap);
+          row.forEach((o, idx) => {
+            pos.set(o.i, { x: startX + idx * (nodeW + colGap), y });
+          });
+        }
+
+        const viewport = el("div", { class: "dag-viewport" });
+        const svg = svgEl("svg", { width: "100%", height: "100%" });
+        const defs = svgEl("defs", {}, [
+          svgEl("marker", {
+            id: "dag-arrow", viewBox: "0 0 10 10", refX: "8", refY: "5",
+            markerWidth: "5", markerHeight: "5", orient: "auto-start-reverse",
+          }, [svgEl("path", { d: "M 0 1 L 10 5 L 0 9 z", fill: "var(--border-strong)" })]),
+        ]);
+        svg.appendChild(defs);
+
+        const canvas = svgEl("g");
+        const applyTransform = () => {
+          canvas.setAttribute("transform", "translate(" + state.dag.panX + "," + state.dag.panY + ") scale(" + state.dag.zoom + ")");
+        };
+        applyTransform();
+
+        const selectedUp = new Set(state.dag.selectedOp !== null ? (inEdges.get(state.dag.selectedOp) || []) : []);
+        const selectedDown = new Set(state.dag.selectedOp !== null ? (outEdges.get(state.dag.selectedOp) || []) : []);
+
+        for (const e of edges) {
+          const a = pos.get(e.from);
+          const b = pos.get(e.to);
+          if (!a || !b) continue;
+          const x1 = a.x + nodeW / 2;
+          const y1 = a.y + nodeH;
+          const x2 = b.x + nodeW / 2;
+          const y2 = b.y;
+          const midY = (y1 + y2) / 2;
+          let stroke = "var(--border-strong)";
+          let sw = "1.3";
+          if (state.dag.selectedOp !== null) {
+            if (e.to === state.dag.selectedOp) { stroke = "var(--accent-lm)"; sw = "2.2"; }
+            else if (e.from === state.dag.selectedOp) { stroke = "var(--accent-ffn)"; sw = "2.2"; }
+            else { stroke = "var(--border)"; }
+          }
+          const t = tByIdx.get(e.tensor);
+          const path = svgEl("path", {
+            d: "M " + x1 + " " + y1 + " C " + x1 + " " + midY + ", " + x2 + " " + midY + ", " + x2 + " " + y2,
+            fill: "none",
+            stroke,
+            "stroke-width": sw,
+            "marker-end": "url(#dag-arrow)",
+          });
+          if (t) {
+            path.appendChild(svgEl("title", { text: "t" + t.i + " " + t.dtype + " " + fmtShape(t.shape) }));
+          }
+          canvas.appendChild(path);
+        }
+
+        for (const o of visibleOps) {
+          const p = pos.get(o.i);
+          if (!p) continue;
+          const [stroke, fill] = opAccent(o);
+          const isSel = state.dag.selectedOp === o.i;
+          const isRel = selectedUp.has(o.i) || selectedDown.has(o.i);
+          const g = svgEl("g", {
+            class: "svg-node" + (isSel ? " selected" : ""),
+            tabindex: "0",
+            role: "button",
+            "aria-label": "Op #" + o.i + " " + (o.name || o.op),
+            onclick: () => {
+              state.dag.selectedOp = o.i;
+              inspectOp(graph, sg, o);
+              render();
+            },
+            ondblclick: () => {
+              if (o.decomp_sg !== null && o.decomp_sg !== undefined) {
+                const targetSg = findSubgraph(graph, o.decomp_sg);
+                if (targetSg) {
+                  openDagSlice(state.dag.graphIdx, o.decomp_sg, 0, Math.min(targetSg.operators.length, 160), (o.composite_name || "composite") + " (sg #" + o.decomp_sg + ")", true);
+                }
+              }
+            },
+          });
+          g.appendChild(svgEl("rect", {
+            class: "node-box",
+            x: p.x, y: p.y, width: nodeW, height: nodeH, rx: 5,
+            fill: isSel ? fill : "var(--surface)",
+            stroke: isSel ? stroke : (isRel ? stroke : stroke),
+            "stroke-width": isSel ? "2.6" : (isRel ? "2" : "1.3"),
+            opacity: (state.dag.selectedOp !== null && !isSel && !isRel) ? "0.55" : "1",
+          }));
+          const titleStr = "#" + o.i + " " + (o.composite_name || o.op);
+          const outT = (o.outputs || []).find((idx) => idx !== null && idx !== undefined);
+          const outNode = outT !== undefined ? tByIdx.get(outT) : null;
+          let subStr = outNode ? (outNode.dtype + " " + fmtShape(outNode.shape)) : ((o.inputs || []).length + " in / " + (o.outputs || []).length + " out");
+          if (state.dag.showWeights) {
+            const wCount = (o.inputs || []).filter((idx) => {
+              const t = tByIdx.get(idx);
+              return t && t.storage_bytes > 0;
+            }).length;
+            if (wCount > 0) subStr += " | " + wCount + "w";
+          }
+          g.appendChild(svgEl("text", {
+            x: p.x + 8, y: p.y + 21, fill: "var(--ink)", "font-size": "11.5", "font-weight": "600",
+            text: titleStr.length > 26 ? titleStr.slice(0, 25) + "…" : titleStr,
+          }));
+          g.appendChild(svgEl("text", {
+            x: p.x + 8, y: p.y + 39, fill: "var(--ink-muted)", "font-size": "10.5", "font-family": "var(--font-mono)",
+            text: subStr.length > 28 ? subStr.slice(0, 27) + "…" : subStr,
+          }));
+          if (o.decomp_sg !== null && o.decomp_sg !== undefined) {
+            g.appendChild(svgEl("rect", { x: p.x + nodeW - 42, y: p.y + 6, width: 34, height: 14, rx: 3, fill }));
+            g.appendChild(svgEl("text", {
+              x: p.x + nodeW - 25, y: p.y + 16, fill: stroke, "font-size": "9", "text-anchor": "middle", "font-family": "var(--font-mono)",
+              text: "sg" + o.decomp_sg,
+            }));
+          }
+          canvas.appendChild(g);
+        }
+
+        svg.appendChild(canvas);
+        viewport.appendChild(svg);
+
+        // Pan & zoom controls
+        let dragging = false;
+        let lastX = 0;
+        let lastY = 0;
+        viewport.addEventListener("pointerdown", (ev) => {
+          if (ev.target.closest && ev.target.closest(".svg-node")) return;
+          dragging = true;
+          lastX = ev.clientX;
+          lastY = ev.clientY;
+          viewport.setPointerCapture(ev.pointerId);
+        });
+        viewport.addEventListener("pointermove", (ev) => {
+          if (!dragging) return;
+          state.dag.panX += ev.clientX - lastX;
+          state.dag.panY += ev.clientY - lastY;
+          lastX = ev.clientX;
+          lastY = ev.clientY;
+          applyTransform();
+        });
+        viewport.addEventListener("pointerup", () => { dragging = false; });
+        viewport.addEventListener("wheel", (ev) => {
+          ev.preventDefault();
+          const factor = ev.deltaY < 0 ? 1.12 : 0.89;
+          state.dag.zoom = Math.max(0.25, Math.min(2.5, state.dag.zoom * factor));
+          applyTransform();
+        }, { passive: false });
+
+        const fitView = () => {
+          const rect = viewport.getBoundingClientRect();
+          if (rect.width > 0 && rect.height > 0) {
+            const z = Math.min(1, Math.min((rect.width - 32) / totalW, (rect.height - 32) / totalH));
+            state.dag.zoom = Math.max(0.25, z);
+            state.dag.panX = Math.max(16, (rect.width - totalW * state.dag.zoom) / 2);
+            state.dag.panY = 16;
+            applyTransform();
+          }
+        };
+
+        toolbar.appendChild(el("button", { type: "button", class: "btn small", text: "Fit", onclick: fitView }));
+        toolbar.appendChild(el("button", { type: "button", class: "btn small", text: "+", onclick: () => { state.dag.zoom = Math.min(2.5, state.dag.zoom * 1.2); applyTransform(); } }));
+        toolbar.appendChild(el("button", { type: "button", class: "btn small", text: "-", onclick: () => { state.dag.zoom = Math.max(0.25, state.dag.zoom * 0.82); applyTransform(); } }));
+
+        const statusMsg = "Showing " + visibleOps.length + " of " + slicedOps.length + " ops in [" + state.dag.opStart + ".." + state.dag.opEnd + ") (total sg ops: " + sg.operators.length + ")" + (slicedOps.length > MAX_RENDER ? " — narrow slice range to see remaining ops" : "");
+        viewport.appendChild(el("div", { class: "dag-status", text: statusMsg }));
+
+        shell.appendChild(toolbar);
+        shell.appendChild(viewport);
+        main.appendChild(shell);
+        if (state.dag.selectedOp !== null && opByIdx.has(state.dag.selectedOp)) {
+          inspectOp(graph, sg, opByIdx.get(state.dag.selectedOp));
+        }
+      }
+
+      function renderQuantMemoryView(main) {
+        const qs = REPORT.quantization_summary || { buckets: [] };
+        const totalBytes = Math.max(1, qs.total_unique_weight_bytes || 0);
+        const palette = ["var(--accent-lm)", "var(--accent-gdn)", "var(--accent-ffn)", "var(--accent-vis)", "var(--accent-audit)", "var(--border-strong)"];
+
+        const bar = el("div", { class: "bar-track" });
+        const tbody = el("tbody");
+        (qs.buckets || []).forEach((b, idx) => {
+          const pct = (100 * b.total_bytes) / totalBytes;
+          const color = palette[idx % palette.length];
+          bar.appendChild(el("div", {
+            class: "bar-seg",
+            style: "width:" + pct.toFixed(2) + "%;background:" + color,
+            title: b.dtype + " " + b.scheme + ": " + fmtBytes(b.total_bytes) + " (" + pct.toFixed(1) + "%)",
+          }));
+          tbody.appendChild(el("tr", {}, [
+            el("td", {}, [el("span", { class: "legend-dot", style: "background:" + color }), el("span", { class: "mono", text: b.dtype })]),
+            el("td", { class: "mono", text: b.scheme }),
+            el("td", { class: "num", text: String(b.unique_tensors) }),
+            el("td", { class: "num", text: fmtBytes(b.total_bytes) }),
+            el("td", { class: "num", text: pct.toFixed(1) + "%" }),
+            el("td", { class: "num", text: fmtParams(b.logical_elements) }),
+          ]));
+        });
+
+        main.appendChild(el("section", { class: "panel" }, [
+          el("div", { class: "panel-header" }, [
+            el("div", {}, [
+              el("h2", { class: "panel-title", text: "Quantization & Parameter Accounting" }),
+              el("div", { class: "panel-subtitle", text: "Deduplicated weights: " + fmtBytes(qs.total_unique_weight_bytes || 0) + " | Scales: " + fmtBytes(qs.quant_scale_bytes || 0) + " | Est. params: " + fmtParams(qs.total_estimated_params || 0) }),
+            ]),
+          ]),
+          el("div", { class: "panel-body" }, [
+            bar,
+            el("div", { class: "table-wrap", style: "margin-top:12px;" }, [
+              el("table", {}, [
+                el("thead", {}, [el("tr", {}, [
+                  el("th", { text: "Dtype" }),
+                  el("th", { text: "Scheme" }),
+                  el("th", { class: "num", text: "Tensors" }),
+                  el("th", { class: "num", text: "Bytes" }),
+                  el("th", { class: "num", text: "Share" }),
+                  el("th", { class: "num", text: "Elements" }),
+                ])]),
+                tbody,
+              ]),
+            ]),
+          ]),
+        ]));
+
+        const mem = REPORT.memory_estimate;
+        if (mem) {
+          const body = el("div", { class: "panel-body" });
+          const pts = mem.context_estimates || [];
+          const wBytes = mem.weights_total_bytes || 0;
+          const maxTotal = Math.max(1, ...pts.map((p) => p.total_estimated_bytes || 0));
+          for (const p of pts) {
+            const wPct = (100 * wBytes) / maxTotal;
+            const gPct = (100 * p.global_kv_bytes) / maxTotal;
+            const sPct = (100 * p.swa_kv_bytes) / maxTotal;
+            const rPct = (100 * p.recurrent_state_bytes) / maxTotal;
+            const track = el("div", { class: "bar-track" }, [
+              el("div", { class: "bar-seg", style: "width:" + wPct.toFixed(2) + "%;background:var(--accent-lm)", title: "Weights " + fmtBytes(wBytes) }),
+              p.global_kv_bytes > 0 ? el("div", { class: "bar-seg", style: "width:" + gPct.toFixed(2) + "%;background:var(--accent-ffn)", title: "Global KV " + fmtBytes(p.global_kv_bytes) }) : null,
+              p.swa_kv_bytes > 0 ? el("div", { class: "bar-seg", style: "width:" + sPct.toFixed(2) + "%;background:var(--accent-vis)", title: "SWA KV " + fmtBytes(p.swa_kv_bytes) }) : null,
+              p.recurrent_state_bytes > 0 ? el("div", { class: "bar-seg", style: "width:" + rPct.toFixed(2) + "%;background:var(--accent-gdn)", title: "Recurrent " + fmtBytes(p.recurrent_state_bytes) }) : null,
+            ]);
+            const lbl = (p.labels && p.labels.length > 0) ? (" (" + p.labels.join(",") + ")") : "";
+            body.appendChild(el("div", { class: "mem-row" }, [
+              el("div", { class: "mono", text: p.context_length + " ctx" + lbl }),
+              track,
+              el("div", { class: "mono", style: "text-align:right", text: fmtBytes(p.total_estimated_bytes) }),
+            ]));
+          }
+          if (mem.decode_activation_peak) {
+            const peak = mem.decode_activation_peak;
+            body.appendChild(el("div", { style: "margin-top:10px;font-size:12px;color:var(--ink-muted)" }, [
+              "Decode activation peak (" + peak.signature + "): ",
+              el("strong", { class: "mono", text: fmtBytes(peak.peak_bytes) }),
+              peak.largest_tensor_name ? (" | Largest ephemeral tensor: " + peak.largest_tensor_name + " (" + fmtBytes(peak.largest_tensor_bytes) + ")") : "",
+            ]));
+          }
+          main.appendChild(el("section", { class: "panel" }, [
+            el("div", { class: "panel-header" }, [
+              el("div", {}, [
+                el("h2", { class: "panel-title", text: "Static On-Device Memory Footprint" }),
+                el("div", { class: "panel-subtitle", text: "Weights + context-parameterized KV/recurrent state + decode activation peak" }),
+              ]),
+            ]),
+            body,
+          ]));
+        }
+      }
+
+      function renderMetadataView(main) {
+        if (REPORT.llm_metadata) {
+          const m = REPORT.llm_metadata;
+          const dl = el("dl", { class: "spec-kv" });
+          const add = (k, v) => { if (v !== null && v !== undefined) { dl.appendChild(el("dt", { text: k })); dl.appendChild(el("dd", { text: String(v) })); } };
+          add("Model type", m.model_type);
+          add("Max num tokens", m.max_num_tokens);
+          add("Min runtime", m.min_runtime_version);
+          add("Thinking", m.supports_thinking);
+          add("Function calling", m.supports_function_calling);
+          if (m.sampler_params) {
+            const sp = m.sampler_params;
+            add("Sampler", sp.sampler_type + " k=" + sp.k + " p=" + sp.p + " temp=" + sp.temperature);
+          }
+          main.appendChild(el("section", { class: "panel" }, [
+            el("div", { class: "panel-header" }, [el("h2", { class: "panel-title", text: "LLM Metadata" })]),
+            el("div", { class: "panel-body" }, [dl]),
+          ]));
+        }
+
+        if (REPORT.tokenizer) {
+          const t = REPORT.tokenizer;
+          const dl = el("dl", { class: "spec-kv" });
+          dl.appendChild(el("dt", { text: "Format" })); dl.appendChild(el("dd", { text: t.format }));
+          dl.appendChild(el("dt", { text: "Model type" })); dl.appendChild(el("dd", { text: t.model_type || "-" }));
+          dl.appendChild(el("dt", { text: "Total vocab" })); dl.appendChild(el("dd", { text: String(t.total_vocab_size) }));
+          dl.appendChild(el("dt", { text: "Base / Added / Special" })); dl.appendChild(el("dd", { text: t.base_vocab_size + " / " + t.added_tokens_count + " / " + t.special_tokens_count }));
+          main.appendChild(el("section", { class: "panel" }, [
+            el("div", { class: "panel-header" }, [el("h2", { class: "panel-title", text: "Tokenizer" })]),
+            el("div", { class: "panel-body" }, [dl]),
+          ]));
+        }
+
+        if (REPORT.config_reconciliation) {
+          const rec = REPORT.config_reconciliation;
+          const tbody = el("tbody");
+          for (const item of rec.items || []) {
+            const cls = item.status === "match" ? "badge ok" : (item.status === "divergence" ? "badge audit" : "badge");
+            tbody.appendChild(el("tr", {}, [
+              el("td", { class: "mono", text: item.field }),
+              el("td", {}, [el("span", { class: cls, text: item.status })]),
+              el("td", { class: "mono", text: item.binary_value || "-" }),
+              el("td", { class: "mono", text: item.config_value || "-" }),
+              el("td", { text: item.note || "" }),
+            ]));
+          }
+          main.appendChild(el("section", { class: "panel" }, [
+            el("div", { class: "panel-header" }, [
+              el("h2", { class: "panel-title", text: "HuggingFace config.json Reconciliation (" + rec.matches + " match, " + rec.divergences + " diverge)" }),
+            ]),
+            el("div", { class: "table-wrap" }, [
+              el("table", {}, [
+                el("thead", {}, [el("tr", {}, [
+                  el("th", { text: "Field" }),
+                  el("th", { text: "Status" }),
+                  el("th", { text: "Binary (truth)" }),
+                  el("th", { text: "HF config" }),
+                  el("th", { text: "Note" }),
+                ])]),
+                tbody,
+              ]),
+            ]),
+          ]));
+        }
+      }
+
+      function buildModelExplorerCollection() {
+        const graphsOut = [];
+        const lm = REPORT.language_model;
+        const vis = REPORT.vision_encoder;
+        for (const g of GRAPHS) {
+          const sg = findSubgraph(g, g.canonical_subgraph);
+          if (!sg) continue;
+          const tByIdx = new Map((sg.tensors || []).map((t) => [t.i, t]));
+          const producerByTensor = new Map();
+          for (const op of sg.operators || []) {
+            (op.outputs || []).forEach((tIdx, slot) => {
+              if (tIdx !== null && tIdx !== undefined) producerByTensor.set(tIdx, { nodeId: "op_" + op.i, outId: String(slot) });
+            });
+          }
+          const resolveNamespace = (opIdx) => {
+            if (lm && g.section_index === lm.section_index && sg.index === lm.canonical_subgraph) {
+              for (const l of lm.layers || []) {
+                if (opIdx >= l.op_range[0] && opIdx < l.op_range[1]) {
+                  const prefix = "language_model/layer_" + String(l.layer_index).padStart(2, "0");
+                  if (l.mixer && opIdx >= l.mixer.op_range[0] && opIdx < l.mixer.op_range[1]) return prefix + "/mixer";
+                  if (l.ffn && opIdx >= l.ffn.op_range[0] && opIdx < l.ffn.op_range[1]) return prefix + "/ffn";
+                  return prefix;
+                }
+              }
+              return "language_model/stem_or_head";
+            }
+            if (vis && g.section_index === vis.section_index && sg.index === vis.canonical_subgraph) {
+              for (const l of vis.layers || []) {
+                if (opIdx >= l.op_range[0] && opIdx < l.op_range[1]) {
+                  return "vision_encoder/layer_" + String(l.layer_index).padStart(2, "0");
+                }
+              }
+              return "vision_encoder/stem_or_head";
+            }
+            return g.role;
+          };
+
+          const nodes = [];
+          for (const op of sg.operators || []) {
+            const incomingEdges = [];
+            const inputsMetadata = [];
+            (op.inputs || []).forEach((tIdx, slot) => {
+              if (tIdx === null || tIdx === undefined) return;
+              const prod = producerByTensor.get(tIdx);
+              if (prod) {
+                incomingEdges.push({ sourceNodeId: prod.nodeId, sourceNodeOutputId: prod.outId, targetNodeInputId: String(slot) });
+              }
+              const t = tByIdx.get(tIdx);
+              if (t) {
+                inputsMetadata.push({ id: String(slot), attrs: [{ key: "tensor_shape", value: t.dtype + fmtShape(t.shape) }] });
+              }
+            });
+            const outputsMetadata = [];
+            (op.outputs || []).forEach((tIdx, slot) => {
+              if (tIdx === null || tIdx === undefined) return;
+              const t = tByIdx.get(tIdx);
+              if (t) {
+                outputsMetadata.push({ id: String(slot), attrs: [{ key: "tensor_shape", value: t.dtype + fmtShape(t.shape) }] });
+              }
+            });
+            const attrs = Object.entries(op.attrs || {}).map(([key, value]) => ({
+              key,
+              value: typeof value === "string" ? value : JSON.stringify(value),
+            }));
+            nodes.push({
+              id: "op_" + op.i,
+              label: op.composite_name || op.op,
+              namespace: resolveNamespace(op.i),
+              attrs,
+              incomingEdges,
+              inputsMetadata,
+              outputsMetadata,
+            });
+          }
+          graphsOut.push({
+            id: (g.model_type || g.role) + (g.section_index !== null && g.section_index !== undefined ? "_sec" + g.section_index : ""),
+            nodes,
+          });
+        }
+        return { label: DATA.title || "parse-litertlm", graphs: graphsOut };
+      }
+
+      function render() {
+        renderHeaderAndSidebar();
+        const main = document.getElementById("main-pane");
+        main.classList.remove("dag-mode");
+        main.replaceChildren();
+        if (state.view === "pipeline") renderPipelineView(main);
+        else if (state.view === "layers") renderLayersView(main);
+        else if (state.view === "dag") renderDagView(main);
+        else if (state.view === "quant") renderQuantMemoryView(main);
+        else if (state.view === "meta") renderMetadataView(main);
+      }
+
+      document.getElementById("global-search").addEventListener("input", (ev) => {
+        state.search = ev.target.value;
+        render();
+      });
+
+      document.getElementById("btn-export-me").addEventListener("click", () => {
+        const col = buildModelExplorerCollection();
+        const blob = new Blob([JSON.stringify(col, null, 2)], { type: "application/json" });
+        const url = URL.createObjectURL(blob);
+        const a = el("a", { href: url, download: "model-explorer-graphs.json" });
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+      });
+
+      document.addEventListener("keydown", (ev) => {
+        if (ev.key === "/" && document.activeElement.tagName !== "INPUT") {
+          ev.preventDefault();
+          document.getElementById("global-search").focus();
+        } else if (ev.key === "Escape") {
+          if (state.view === "dag" && state.dag.stack.length > 0) {
+            const prev = state.dag.stack.pop();
+            if (prev) { Object.assign(state.dag, prev); render(); }
+          }
+        }
+      });
+
+      initTheme();
+      render();
+    })();
+  </script>
+</body>
+</html>

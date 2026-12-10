@@ -70,9 +70,9 @@ Verified against `litert-lm-peek`, `litert-lm describe`, and raw protobuf bytes 
 
 - [x] **Task 32** *(DONE)*: Modularize `src/arch.rs` and `src/export.rs` along real responsibility boundaries ahead of v0.7 feature additions
   - Split `src/arch.rs` into `src/arch/{mod,types,pipeline,lm,vision,quant,memory,tests}.rs` and `src/export.rs` into `src/export/{mod,summary,arch_text,dot,tests}.rs` while preserving 100% public crate API compatibility
-- [ ] **Task 33**: Add zero-dependency single-file interactive HTML architecture explorer (`arch --html <FILE>`) with Level 1->2->3 click-to-zoom
+- [x] **Task 33** *(DONE)*: Add zero-dependency single-file interactive HTML architecture explorer (`arch --html <FILE>`) with Level 1->2->3 click-to-zoom
   - Leverage recovered `[start_op, end_op)` layer/block anchors and `ModelDag` subgraphs to emit an offline self-contained HTML report (System Pipeline -> Layer Schedule -> Subgraph Op DAG drill-down + quantization breakdown)
-  - Optionally support exporting Google AI Edge Model Explorer compatible JSON graphs
+  - Optionally support exporting Google AI Edge Model Explorer compatible JSON graphs (`arch --model-explorer-json <FILE>`)
 - [ ] **Task 34**: Recover deep block structure for `AudioEncoder`, `MtpDrafter`, and multimodal adapters plus `audio_config` HF reconciliation
   - Extend `ArchitectureReport` to recover layer/projection structures for Audio Encoders (e.g. Gemma 3n/4 Conformer), MTP Drafters, and Vision/Audio Adapters
   - Add `audio_config` parsing and tri-state reconciliation in `src/hf_config.rs` with synthetic regression tests

@@ -1009,3 +1009,245 @@ fn formats_unselected_variants_and_backend_annotated_backbone_heading() {
     "gpu"
   );
 }
+
+#[test]
+fn renders_offline_html_explorer_with_escaping_and_composite_subgraphs() {
+  let bytes = build_sample_litertlm();
+  let dag = parse_litertlm_bytes(&bytes, &ParseOptions::default()).expect("parse sample");
+  let report = crate::arch::analyze_architecture(&dag);
+  let models: Vec<&crate::dag::ModelDag> = dag.models.iter().collect();
+
+  let html = render_architecture_html(
+    &report,
+    &models,
+    &HtmlExplorerOptions {
+      title: Some("</script><script>alert(\"xss\")</script>".to_owned()),
+      ..HtmlExplorerOptions::default()
+    },
+  )
+  .expect("render html");
+
+  assert!(html.starts_with("<!doctype html>"));
+  assert!(
+    html.contains(
+      "<title>&lt;/script&gt;&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt;</title>"
+    )
+  );
+  // Zero external network fetches (only XML SVG namespace URI is permitted).
+  assert!(!html.contains("https://"));
+  assert!(!html.contains("cdn."));
+
+  let start_marker = "<script id=\"litertlm-data\" type=\"application/json\">";
+  let start_idx = html.find(start_marker).expect("payload script tag") + start_marker.len();
+  let end_idx = html[start_idx..].find("</script>").expect("closing tag") + start_idx;
+  let embedded_json = &html[start_idx..end_idx];
+  assert!(!embedded_json.contains("</script>"));
+  assert!(embedded_json.contains("\\u003c/script\\u003e"));
+
+  let parsed: serde_json::Value = serde_json::from_str(embedded_json).expect("valid embedded json");
+  assert_eq!(
+    parsed["title"].as_str(),
+    Some("</script><script>alert(\"xss\")</script>")
+  );
+  let graphs = parsed["graphs"].as_array().expect("embedded graphs");
+  assert_eq!(graphs.len(), 1);
+  let subgraphs = graphs[0]["subgraphs"].as_array().expect("subgraphs");
+  // Main decode subgraph + composite decomposition subgraph.
+  assert!(subgraphs.len() >= 2);
+}
+
+#[test]
+fn exports_model_explorer_json_with_hierarchical_layer_namespaces() {
+  let mk_t = |index: usize, name: &str| crate::dag::TensorNode {
+    index,
+    name: Some(name.to_owned()),
+    dtype: "FLOAT32".to_owned(),
+    shape: vec![1, 64],
+    shape_signature: None,
+    has_rank: true,
+    is_variable: false,
+    is_graph_input: index == 0,
+    is_graph_output: index == 6,
+    role: if index == 0 {
+      crate::dag::TensorRole::GraphInput
+    } else if index == 6 {
+      crate::dag::TensorRole::GraphOutput
+    } else {
+      crate::dag::TensorRole::Activation
+    },
+    state_type: None,
+    storage: crate::dag::TensorStorage::None,
+    quantization: None,
+    sparsity: None,
+    variant_tensors: Vec::new(),
+    inline_value: None,
+    producer_op: if index == 0 { None } else { Some(index - 1) },
+    consumer_ops: if index == 6 { Vec::new() } else { vec![index] },
+  };
+  let mk_op = |index: usize, op_name: &str| crate::dag::OperatorNode {
+    index,
+    opcode_index: 0,
+    op_name: op_name.to_owned(),
+    display_name: op_name.to_owned(),
+    builtin_code: 0,
+    custom_code: None,
+    version: 1,
+    inputs: vec![Some(index)],
+    outputs: vec![Some(index + 1)],
+    intermediates: Vec::new(),
+    mutating_variable_inputs: Vec::new(),
+    composite: None,
+    builtin_options_type: None,
+    builtin_options: None,
+    custom_options: None,
+    subgraph_refs: Vec::new(),
+  };
+
+  let model = crate::dag::ModelDag {
+    section_index: Some(2),
+    model_type: Some("tf_lite_prefill_decode".to_owned()),
+    backend_constraint: Some("gpu".to_owned()),
+    tflite_version: 3,
+    description: None,
+    metadata: Vec::new(),
+    signatures: vec![crate::dag::SignatureInfo {
+      signature_key: "decode".to_owned(),
+      subgraph_index: 0,
+      inputs: vec![crate::dag::SignaturePort {
+        name: "tokens".to_owned(),
+        tensor_index: 0,
+      }],
+      outputs: vec![crate::dag::SignaturePort {
+        name: "logits".to_owned(),
+        tensor_index: 6,
+      }],
+    }],
+    external_buffer_groups: Vec::new(),
+    operator_histogram: BTreeMap::new(),
+    weight_summary: crate::dag::WeightSummary::default(),
+    state_feedback_edges: Vec::new(),
+    subgraph_call_edges: Vec::new(),
+    subgraphs: vec![crate::dag::SubgraphDag {
+      index: 0,
+      name: Some("decode".to_owned()),
+      signature_keys: vec!["decode".to_owned()],
+      inputs: vec![0],
+      outputs: vec![6],
+      tensors: (0..=6).map(|i| mk_t(i, &format!("t{i}"))).collect(),
+      operators: vec![
+        mk_op(0, "GATHER"),
+        mk_op(1, "FULLY_CONNECTED"),
+        mk_op(2, "ADD"),
+        mk_op(3, "FULLY_CONNECTED"),
+        mk_op(4, "ADD"),
+        mk_op(5, "FULLY_CONNECTED"),
+      ],
+      edges: Vec::new(),
+    }],
+  };
+
+  let report = ArchitectureReport {
+    format_version: crate::container::FormatVersion {
+      major: 1,
+      minor: 9,
+      patch: 0,
+    },
+    file_size: 1024,
+    llm_metadata: None,
+    tokenizer: None,
+    pipeline: crate::arch::SystemPipeline {
+      components: Vec::new(),
+      edges: Vec::new(),
+    },
+    unselected_variants: Vec::new(),
+    language_model: Some(crate::arch::LanguageModelArch {
+      section_index: Some(2),
+      canonical_signature: "decode".to_owned(),
+      canonical_subgraph: 0,
+      dimensions: crate::arch::ModelDimensions {
+        num_layers: 1,
+        ..Default::default()
+      },
+      residual_stream: crate::arch::ResidualStreamInfo {
+        kind: ResidualStreamKind::Standard,
+        num_streams: 1,
+        stream_shape: vec![1, 1, 64],
+        bottleneck_dim: None,
+        uses_stream_write_scaling: false,
+      },
+      attention_mask: None,
+      stem: None,
+      layer_schedule: Vec::new(),
+      layers: vec![TransformerLayerArch {
+        layer_index: 0,
+        op_range: (1, 5),
+        pattern_tag: "FullAttn + SwiGLU".to_owned(),
+        mixer: MixerBlock {
+          kind: MixerKind::FullAttention,
+          op_range: (1, 3),
+          num_heads: Some(4),
+          num_kv_heads: Some(4),
+          head_dim: Some(16),
+          qk_norm: false,
+          v_norm: false,
+          output_gate: false,
+          attention_scale: None,
+          norms: Vec::new(),
+          rope: None,
+          kv_cache: None,
+          sparse_indexer: None,
+          gated_delta: None,
+          projections: Vec::new(),
+          composite_ops: Vec::new(),
+        },
+        ffn: Some(crate::arch::FfnBlock {
+          kind: crate::arch::FfnKind::SwiGlu,
+          op_range: (3, 5),
+          fused: false,
+          intermediate_size: Some(256),
+          gelu_approximate: None,
+          norms: Vec::new(),
+          moe: None,
+          projections: Vec::new(),
+          composite_ops: Vec::new(),
+        }),
+        post_layer_injections: Vec::new(),
+        weight_bytes: 0,
+        estimated_params: 0,
+        weight_quant_schemes: Vec::new(),
+      }],
+      head: None,
+      special_operators: Vec::new(),
+    }),
+    vision_encoder: None,
+    per_layer_embedder: None,
+    quantization_summary: crate::arch::QuantizationSummary::default(),
+    memory_estimate: None,
+    config_reconciliation: None,
+  };
+
+  let col = export_model_explorer_json(&report, &[&model], Some("demo"));
+  assert_eq!(col.label, "demo");
+  assert_eq!(col.graphs.len(), 1);
+  let g = &col.graphs[0];
+  assert_eq!(g.id, "tf_lite_prefill_decode_sec2");
+  let ns_of = |id: &str| {
+    g.nodes
+      .iter()
+      .find(|n| n.id == id)
+      .map(|n| n.namespace.as_str())
+  };
+  assert_eq!(ns_of("op_0"), Some("language_model/stem"));
+  assert_eq!(ns_of("op_1"), Some("language_model/layer_00/mixer"));
+  assert_eq!(ns_of("op_2"), Some("language_model/layer_00/mixer"));
+  assert_eq!(ns_of("op_3"), Some("language_model/layer_00/ffn"));
+  assert_eq!(ns_of("op_4"), Some("language_model/layer_00/ffn"));
+  assert_eq!(ns_of("op_5"), Some("language_model/lm_head"));
+  assert!(g.nodes.iter().any(|n| n.id == "GraphInputs"));
+  assert!(g.nodes.iter().any(|n| n.id == "GraphOutputs"));
+
+  let json_str = serde_json::to_string(&col).expect("serialize model explorer json");
+  let roundtrip: ModelExplorerCollection =
+    serde_json::from_str(&json_str).expect("deserialize model explorer json");
+  assert_eq!(roundtrip, col);
+}

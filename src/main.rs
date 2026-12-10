@@ -10,7 +10,7 @@ use parse_litertlm::arch::{
 };
 use parse_litertlm::diff::{DiffInput, DiffOptions, diff_models, format_diff_report};
 use parse_litertlm::export::{
-  self, ArchSummaryOptions, DotOptions, SubgraphSelector, SummaryOptions,
+  self, ArchSummaryOptions, DotOptions, HtmlExplorerOptions, SubgraphSelector, SummaryOptions,
 };
 use parse_litertlm::hf_config::{load_hf_config, reconcile_config};
 use parse_litertlm::{
@@ -97,6 +97,12 @@ enum Command {
     /// Write output to this file instead of stdout.
     #[arg(short, long)]
     output: Option<PathBuf>,
+    /// Write a zero-dependency single-file interactive HTML architecture explorer to this path.
+    #[arg(long)]
+    html: Option<PathBuf>,
+    /// Write a Google AI Edge Model Explorer compatible hierarchical JSON graph to this path.
+    #[arg(long)]
+    model_explorer_json: Option<PathBuf>,
     /// List every individual Transformer layer row in terminal output.
     #[arg(long)]
     all_layers: bool,
@@ -251,9 +257,14 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
       json,
       compact,
       output,
+      html,
+      model_explorer_json,
       all_layers,
     } => {
-      let mut report = if detect_standalone_tflite(&file)? {
+      let (mut report, active_models_owned): (
+        parse_litertlm::ArchitectureReport,
+        Vec<parse_litertlm::ModelDag>,
+      ) = if detect_standalone_tflite(&file)? {
         if section.is_some() || backend.is_some() {
           return Err(
             "--section and --backend are only supported for .litertlm containers".to_owned(),
@@ -261,7 +272,8 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
         }
         let model =
           parse_tflite_file(&file, &ParseOptions::default()).map_err(|e| e.to_string())?;
-        analyze_standalone_model(&model)
+        let report = analyze_standalone_model(&model);
+        (report, vec![model])
       } else {
         let opts = ParseOptions {
           section_filter: section,
@@ -272,7 +284,20 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
           section_index: section,
           backend,
         };
-        analyze_architecture_with_options(&dag, &arch_opts).map_err(|e| e.to_string())?
+        let report =
+          analyze_architecture_with_options(&dag, &arch_opts).map_err(|e| e.to_string())?;
+        let selected_sections: std::collections::HashSet<Option<usize>> = report
+          .pipeline
+          .components
+          .iter()
+          .map(|c| c.section_index)
+          .collect();
+        let active_models = dag
+          .models
+          .into_iter()
+          .filter(|m| selected_sections.contains(&m.section_index))
+          .collect();
+        (report, active_models)
       };
 
       if let Some(cfg_path) = config.as_deref() {
@@ -280,9 +305,32 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
         report.config_reconciliation = Some(reconcile_config(&report, &hf_cfg));
       }
 
+      let model_refs: Vec<&parse_litertlm::ModelDag> = active_models_owned.iter().collect();
+      let title_hint = file.file_name().map(|s| s.to_string_lossy().into_owned());
+
+      if let Some(html_path) = html.as_deref() {
+        let html_doc = export::render_architecture_html(
+          &report,
+          &model_refs,
+          &HtmlExplorerOptions {
+            title: title_hint.clone(),
+            ..HtmlExplorerOptions::default()
+          },
+        )
+        .map_err(|e| e.to_string())?;
+        write_output(Some(html_path), &html_doc)?;
+      }
+
+      if let Some(me_path) = model_explorer_json.as_deref() {
+        let collection =
+          export::export_model_explorer_json(&report, &model_refs, title_hint.as_deref());
+        write_json_output(Some(me_path), &collection, compact)?;
+      }
+
+      let has_artifact_flag = html.is_some() || model_explorer_json.is_some();
       if json || compact {
         write_json_output(output.as_deref(), &report, compact)?;
-      } else {
+      } else if !has_artifact_flag || output.is_some() {
         let rendered = export::format_architecture_report(
           &report,
           &ArchSummaryOptions {
@@ -718,6 +766,10 @@ mod tests {
       "npu",
       "--config",
       "/tmp/hf-repo",
+      "--html",
+      "/tmp/explorer.html",
+      "--model-explorer-json",
+      "/tmp/me.json",
       "--json",
       "--compact",
     ])
@@ -727,6 +779,8 @@ mod tests {
         section,
         backend,
         config,
+        html,
+        model_explorer_json,
         json,
         compact,
         ..
@@ -734,6 +788,11 @@ mod tests {
         assert_eq!(section, Some(3));
         assert_eq!(backend.as_deref(), Some("npu"));
         assert_eq!(config.as_deref(), Some(Path::new("/tmp/hf-repo")));
+        assert_eq!(html.as_deref(), Some(Path::new("/tmp/explorer.html")));
+        assert_eq!(
+          model_explorer_json.as_deref(),
+          Some(Path::new("/tmp/me.json"))
+        );
         assert!(json);
         assert!(compact);
       }
