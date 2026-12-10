@@ -8,6 +8,7 @@ use clap::{Parser, Subcommand, ValueEnum};
 use parse_litertlm::arch::{
   ArchOptions, analyze_architecture, analyze_architecture_with_options, analyze_standalone_model,
 };
+use parse_litertlm::diff::{DiffInput, DiffOptions, diff_models, format_diff_report};
 use parse_litertlm::export::{
   self, ArchSummaryOptions, DotOptions, SubgraphSelector, SummaryOptions,
 };
@@ -129,6 +130,38 @@ enum Command {
     /// Restrict root subgraph operators to half-open range START..END (e.g. 0..64).
     #[arg(long)]
     op_range: Option<String>,
+  },
+
+  /// Compare two .litertlm (or standalone .tflite) models across components, quantization, ops, architecture, and metadata.
+  Diff {
+    /// Baseline model path (side A).
+    file_a: PathBuf,
+    /// Target model path (side B).
+    file_b: PathBuf,
+    /// Restrict side A to a specific TFLiteModel section index (.litertlm only).
+    #[arg(long)]
+    section_a: Option<usize>,
+    /// Restrict side B to a specific TFLiteModel section index (.litertlm only).
+    #[arg(long)]
+    section_b: Option<usize>,
+    /// Select side A variants matching this backend constraint (e.g. gpu, npu, cpu).
+    #[arg(long)]
+    backend_a: Option<String>,
+    /// Select side B variants matching this backend constraint (e.g. gpu, npu, cpu).
+    #[arg(long)]
+    backend_b: Option<String>,
+    /// Emit structured ModelDiffReport JSON instead of human-readable terminal text.
+    #[arg(long)]
+    json: bool,
+    /// Emit compact single-line JSON (implies --json).
+    #[arg(long)]
+    compact: bool,
+    /// Write output to this file instead of stdout.
+    #[arg(short, long)]
+    output: Option<PathBuf>,
+    /// Exit with code 2 when any difference is detected (useful for CI regression gates).
+    #[arg(long)]
+    fail_on_change: bool,
   },
 }
 
@@ -359,6 +392,102 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
       write_output(output.as_deref(), &dot)?;
       Ok(ExitCode::SUCCESS)
     }
+
+    Command::Diff {
+      file_a,
+      file_b,
+      section_a,
+      section_b,
+      backend_a,
+      backend_b,
+      json,
+      compact,
+      output,
+      fail_on_change,
+    } => {
+      let parsed_a = load_diff_target(&file_a, section_a, backend_a.as_deref(), "a")?;
+      let parsed_b = load_diff_target(&file_b, section_b, backend_b.as_deref(), "b")?;
+      let diff_opts = DiffOptions {
+        label_a: Some(format_diff_label(&file_a, section_a, backend_a.as_deref())),
+        label_b: Some(format_diff_label(&file_b, section_b, backend_b.as_deref())),
+        section_a,
+        section_b,
+        backend_a,
+        backend_b,
+      };
+      let report = diff_models(parsed_a.as_input(), parsed_b.as_input(), &diff_opts)
+        .map_err(|e| e.to_string())?;
+
+      if json || compact {
+        write_json_output(output.as_deref(), &report, compact)?;
+      } else {
+        let rendered = format_diff_report(&report);
+        write_output(output.as_deref(), &rendered)?;
+      }
+
+      Ok(diff_exit_code(fail_on_change, report.has_changes))
+    }
+  }
+}
+
+fn diff_exit_code(fail_on_change: bool, has_changes: bool) -> ExitCode {
+  if fail_on_change && has_changes {
+    ExitCode::from(2)
+  } else {
+    ExitCode::SUCCESS
+  }
+}
+
+enum LoadedDiffTarget {
+  Container(Box<parse_litertlm::ContainerDag>),
+  Standalone(Box<parse_litertlm::ModelDag>),
+}
+
+impl LoadedDiffTarget {
+  fn as_input(&self) -> DiffInput<'_> {
+    match self {
+      Self::Container(dag) => DiffInput::Container(dag),
+      Self::Standalone(model) => DiffInput::Standalone(model),
+    }
+  }
+}
+
+fn load_diff_target(
+  path: &Path,
+  section: Option<usize>,
+  backend: Option<&str>,
+  side: &str,
+) -> Result<LoadedDiffTarget, String> {
+  if detect_standalone_tflite(path)? {
+    if section.is_some() || backend.is_some() {
+      return Err(format!(
+        "--section-{side} and --backend-{side} are only supported for .litertlm containers"
+      ));
+    }
+    let model = parse_tflite_file(path, &ParseOptions::default()).map_err(|e| e.to_string())?;
+    Ok(LoadedDiffTarget::Standalone(Box::new(model)))
+  } else {
+    let opts = ParseOptions {
+      section_filter: section,
+      ..ParseOptions::default()
+    };
+    let dag = parse_litertlm_file(path, &opts).map_err(|e| e.to_string())?;
+    Ok(LoadedDiffTarget::Container(Box::new(dag)))
+  }
+}
+
+fn format_diff_label(path: &Path, section: Option<usize>, backend: Option<&str>) -> String {
+  let mut suffixes = Vec::new();
+  if let Some(sec) = section {
+    suffixes.push(format!("sec#{sec}"));
+  }
+  if let Some(b) = backend {
+    suffixes.push(format!("backend={b}"));
+  }
+  if suffixes.is_empty() {
+    path.display().to_string()
+  } else {
+    format!("{} [{}]", path.display(), suffixes.join(", "))
   }
 }
 
@@ -630,6 +759,46 @@ mod tests {
       Command::Dot { layer: Some(3), .. }
     ));
 
+    let diff_cli = Cli::try_parse_from([
+      "parse-litertlm",
+      "diff",
+      "a.litertlm",
+      "b.litertlm",
+      "--section-a",
+      "3",
+      "--backend-b",
+      "npu",
+      "--json",
+      "--compact",
+      "--fail-on-change",
+    ])
+    .expect("diff cli parse");
+    match diff_cli.command {
+      Command::Diff {
+        file_a,
+        file_b,
+        section_a,
+        section_b,
+        backend_a,
+        backend_b,
+        json,
+        compact,
+        fail_on_change,
+        ..
+      } => {
+        assert_eq!(file_a, Path::new("a.litertlm"));
+        assert_eq!(file_b, Path::new("b.litertlm"));
+        assert_eq!(section_a, Some(3));
+        assert_eq!(section_b, None);
+        assert_eq!(backend_a, None);
+        assert_eq!(backend_b.as_deref(), Some("npu"));
+        assert!(json);
+        assert!(compact);
+        assert!(fail_on_change);
+      }
+      other => panic!("unexpected command: {other:?}"),
+    }
+
     let ok_check = parse_litertlm::SectionSha256Check {
       section_index: 0,
       data_type: parse_litertlm::SectionDataType::TFLiteModel,
@@ -662,5 +831,10 @@ mod tests {
       serde_json::from_str::<serde_json::Value>(&pretty_str).expect("parse pretty"),
       sample
     );
+
+    assert_eq!(diff_exit_code(false, false), ExitCode::SUCCESS);
+    assert_eq!(diff_exit_code(false, true), ExitCode::SUCCESS);
+    assert_eq!(diff_exit_code(true, false), ExitCode::SUCCESS);
+    assert_eq!(diff_exit_code(true, true), ExitCode::from(2));
   }
 }

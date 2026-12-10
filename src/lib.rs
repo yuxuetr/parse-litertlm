@@ -1,6 +1,7 @@
 pub mod arch;
 pub mod container;
 pub mod dag;
+pub mod diff;
 pub mod error;
 pub mod export;
 pub mod hf_config;
@@ -36,6 +37,12 @@ pub use crate::dag::{
   SignaturePort, SmallConstantValue, SparsityInfo, StateFeedbackEdge, StateSignatureBinding,
   SubgraphCallEdge, SubgraphCallKind, SubgraphDag, SubgraphRef, TensorNode, TensorRole,
   TensorStorage, VariantSubTypeInfo, WeightSectionRef, WeightSummary,
+};
+pub use crate::diff::{
+  ArchitectureDiff, ComponentDiff, ContainerDiff, DiffInput, DiffOptions, DiffStatus, FieldChange,
+  KvCacheDiff, LayerDiff, MetadataDiff, ModelDiffReport, OpCountDelta, OperatorHistogramDiff,
+  QuantBucketDiff, QuantizationDiff, TokenizerDiff, diff_containers, diff_models,
+  diff_standalone_models, format_diff_report,
 };
 pub use crate::error::ParseError;
 pub use crate::export::{

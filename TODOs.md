@@ -59,7 +59,7 @@ Verified against `litert-lm-peek`, `litert-lm describe`, and raw protobuf bytes 
 
 ## v0.6: Model Comparison & On-Device Memory Auditing
 
-- [ ] **Task 30**: Implement `parse-litertlm diff <A> <B>` for cross-version, cross-quantization, and cross-backend regression auditing
+- [x] **Task 30** *(DONE)*: Implement `parse-litertlm diff <A> <B>` for cross-version, cross-quantization, and cross-backend regression auditing
   - Add `src/diff.rs` and `diff` CLI subcommand (terminal diff summary, `--json`, and optional `--fail-on-change` CI exit code) comparing components, weight sizes, quantization buckets and scale tables, operator histograms (`DISPATCH_OP` ratio), layer schedules, KV cache capacity, metadata, and tokenizer stats
   - Add synthetic dual-model regression tests covering quantization changes, backend swaps, and metadata drift
 - [ ] **Task 31**: Add static on-device memory footprint estimator (weights, KV/recurrent state by context length, and decode activation peak)
