@@ -17,10 +17,10 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/arch-zh.dark.svg">
   <source media="(prefers-color-scheme: light)" srcset="docs/assets/arch-zh.light.svg">
-  <img alt="Rust parse-litertlm 0.6.0 零拷贝二进制解析与网络架构还原架构图：自上而下涵盖只读 mmap 输入（.litertlm 模型包、独立 .tflite、可选本地 HF config.json）、Layer 1 容器与元数据解码（container.rs、proto.rs、tokenizer.rs）、Layer 2 模型图（ModelDag、状态反馈回路与跨子图调用、物理权重去重）、Layer 3 子图数据流 DAG（全部 80 个非空 BuiltinOptions/BuiltinOptions2、FlexBuffers 自定义与复合属性、张量量化/稀疏/极小内联控制常量）、Layer 4 语义级网络架构还原（残差主干、GDN/QSA/SWA/KV-Shared/MoE/PLE/ViT、量化参数审计、静态端侧内存估算与离线三态 HF 对账），输出 inspect、dag、dot、arch 与 diff。" src="docs/assets/arch-zh.light.svg" width="100%">
+  <img alt="Rust parse-litertlm 0.7.0 零拷贝二进制解析与网络架构还原架构图：自上而下涵盖只读 mmap 输入（.litertlm 模型包、独立 .tflite、可选本地 HF config.json）、Layer 1 容器与元数据解码（container.rs、proto.rs、tokenizer.rs）、Layer 2 模型图（ModelDag、状态反馈回路与跨子图调用、物理权重去重）、Layer 3 子图数据流 DAG（全部 80 个非空 BuiltinOptions/BuiltinOptions2、FlexBuffers 自定义与复合属性、张量量化/稀疏/极小内联控制常量）、Layer 4 语义级网络架构还原（残差主干、GDN/QSA/SWA/KV-Shared/MoE/PLE/ViT/Audio Conformer/MTP/适配器、量化参数审计、静态端侧内存估算与离线三态 HF 对账），输出 inspect、dag、dot、arch（含离线 HTML 浏览器与 Model Explorer JSON）与 diff。" src="docs/assets/arch-zh.light.svg" width="100%">
 </picture>
 
-*图：`parse-litertlm` 0.6.0 零拷贝二进制解析与架构还原架构图（只读映射输入 → 容器与元数据 → 模型图 → 子图 DAG → 语义架构还原、内存估算与对比 → CLI 与库输出）。*
+*图：`parse-litertlm` 0.7.0 零拷贝二进制解析与架构还原架构图（只读映射输入 → 容器与元数据 → 模型图 → 子图 DAG → 语义架构还原、内存估算与对比 → CLI / HTML 浏览器 / 库输出）。*
 
 ---
 
@@ -44,14 +44,16 @@
 - **可往返强类型 IR 与流式 CLI JSON**：所有公共 IR 类型同时派生 `serde::Serialize` 与 `serde::Deserialize`；CLI `dag` / `arch --json` 经 `BufWriter` 直接流式输出，避免在内存中构造数十 MB 的中间 JSON 字符串。
 
 ### 3. 语义级网络架构还原与离线 HF `config.json` 对账
-- **Level-4 语义架构还原**（`src/arch.rs`）：
+- **Level-4 语义架构还原**（`src/arch/`）：
   - **系统流水线与多后端选择**：识别 `prefill_decode`、`embedder`、`per_layer_embedder`、`vision_encoder`、`vision_adapter`、`audio_*`、`mtp_drafter` 并推断宿主编排的跨段张量连接边；`arch` 支持 `--section <N>` 与 `--backend <gpu|npu|cpu>` 精准过滤，并在终端和 JSON 中显式汇报未选中的同角色多后端变体（`unselected_variants`）。
-  - **残差主干追踪**：支持标准 `[1, 1, D]` 解码器、多流超连接残差高速路（如 Qwen4 4-stream `[1, 4, 2048]` + bottleneck 门控）、1-hop Reshape PLE 注入以及 2D ViT 主干。
-  - **层内子模块分类**：精准识别 `FullAttention`、`SlidingWindowAttention`（环形缓存）、Gemma 3n/4 KV-Shared 层与 4-Norm（Pre+Post）、`SparseAttention`（QSA + 块索引器）、`GatedDeltaNet`（短卷积 + 循环状态）、`SwiGLU`、`GeGLU`、`GELU`（`approx`/`exact`）、`MoE`（含标量 Sigmoid 门控共享专家）、注意力缩放因子与 NPU `DISPATCH_OP`。
+  - **残差主干追踪**：支持标准 `[1, 1, D]` 解码器、多流超连接残差高速路（如 Qwen4 4-stream `[1, 4, 2048]` + bottleneck 门控）、1-hop Reshape PLE 注入、2D ViT 主干以及 Conformer/Transformer 音频编码器。
+  - **层内子模块与多模态块还原**：精准识别 `FullAttention`、`SlidingWindowAttention`（环形缓存）、Gemma 3n/4 KV-Shared 层与 4-Norm（Pre+Post）、`SparseAttention`（QSA + 块索引器）、`GatedDeltaNet`（短卷积 + 循环状态）、`SwiGLU`、`GeGLU`、`GELU`（`approx`/`exact`）、`MoE`（含标量 Sigmoid 门控共享专家）、Conformer/Transformer `AudioEncoder`（下采样卷积、Macaron FFN1/Attn/DepthwiseConv/FFN2）、`MtpDrafter` 融合投影与解码层、`VisionAdapter`/`AudioAdapter` 池化/归一化/投影、注意力缩放因子与 NPU `DISPATCH_OP`。
   - **量化与参数审计**：将 `BlockwiseQuantization` 的 scale 表与逻辑参数量解耦统计，汇报稀疏张量数与 `quantized_bias_type`。
   - **静态端侧内存占用估算**：在 `arch` 终端报告与 JSON 中估算各组件权重常驻、按上下文长度参数化的状态内存（线性增长的 Global KV、固定容量 SWA 环形缓存、零开销 KV-Shared 层、常量 GatedDeltaNet/循环状态，覆盖 4K / 32K / `default_ctx` / `max_ctx`），以及 canonical `decode` 子图基于活跃期分析的峰值激活字节数（自动排除权重、常驻状态与原地更新别名）。
+- **零依赖离线 HTML 架构浏览器与 Model Explorer JSON**（`src/export/html.rs`）：`parse-litertlm arch --html <FILE>` 输出单文件交互式 HTML 架构浏览器（明暗双主题，支持 Level 1 系统流水线 → Level 2 层调度与多模态块 → Level 3 可缩放算子 DAG 与 Composite 子图下钻）；`--model-explorer-json <FILE>` 导出兼容 Google AI Edge Model Explorer 的层级命名空间 JSON 图。
 - **跨版本 / 跨量化 / 跨后端模型对比审计**（`src/diff.rs`）：`parse-litertlm diff <A> <B>` 对比组件结构（支持 `gpu -> npu` 等同角色后端切换匹配）、权重体积、量化桶与 scale 表、算子直方图与 `DISPATCH_OP` 卸载占比、层调度与 KV/状态容量、四类元数据漂移以及分词器统计；支持 `--section-a/b`、`--backend-a/b`（含同容器跨后端自对比）、`--json` 及 CI 回归门禁 `--fail-on-change`（存在变更时返回退出码 `2`）。
-- **离线 HuggingFace `config.json` 三态对账**（`src/hf_config.rs`）：零联网对比本地 `config.json`（兼容扁平与多模态嵌套 `text_config`/`vision_config`），逐项输出 `MATCH` / `DIVERGENCE` / `CFG_ONLY` / `BIN_ONLY`，支持 Partial RoPE 有效基数换算（`effective_theta = max_timescale^partial_rotary_factor`）及三类上下文指标分列（`config.max_position_embeddings`、KV Cache 物理分配容量含对齐槽说明、`binary.deploy_max_num_tokens`），绝不静默覆盖二进制部署事实。
+- **离线 HuggingFace `config.json` 三态对账**（`src/hf_config.rs`）：零联网对比本地 `config.json`（兼容扁平与多模态嵌套 `text_config`/`vision_config`/`audio_config`），逐项输出 `MATCH` / `DIVERGENCE` / `CFG_ONLY` / `BIN_ONLY`，支持 Partial RoPE 有效基数换算（`effective_theta = max_timescale^partial_rotary_factor`）及三类上下文指标分列（`config.max_position_embeddings`、KV Cache 物理分配容量含对齐槽说明、`binary.deploy_max_num_tokens`），绝不静默覆盖二进制部署事实。
+- **解析器安全加固与模糊测试**（`fuzz/`、`tests/adversarial_corpus.rs`）：按输入比例收紧 FlatBuffers 验证上限、FlexBuffers 4,096 节点预算、128 MiB zlib 炸弹与预分配防护、饱和词表 ID 运算、4 个 `cargo-fuzz` target 以及稳定版 Rust 可执行的对抗语料回归测试。
 
 ---
 
@@ -101,6 +103,10 @@ parse-litertlm arch model.litertlm --backend npu
 
 # 联合本地 HuggingFace config.json（或模型仓库目录）进行三态对账并导出 JSON
 parse-litertlm arch model.litertlm --config /path/to/hf_repo/config.json --json -o arch.json
+
+# 导出零外部依赖的单文件交互式 HTML 架构浏览器或 Google AI Edge Model Explorer JSON 图
+parse-litertlm arch model.litertlm --html explorer.html
+parse-litertlm arch model.litertlm --model-explorer-json model_explorer.json
 
 # 3. 导出完整无损的三层层级 DAG JSON
 parse-litertlm dag model.litertlm -o model_dag.json
@@ -175,7 +181,7 @@ fn inspect_model(model_path: &str, hf_config_path: Option<&str>) -> Result<(), p
 | `src/export.rs` | 终端摘要（`inspect`、`arch`）与 Graphviz DOT 导出器（算子级与架构级） |
 | `src/main.rs` | `parse-litertlm` 命令行入口（`inspect`、`arch`、`dag`、`dot`、`diff`） |
 | `schemas/` 与 `scripts/gen_schemas.sh` | 上游 LiteRT-LM / LiteRT `.fbs` 与 `.proto` 定义及 FlatBuffers 代码生成脚本 |
-| `docs/design.md` | 完整技术设计文档（v0.1 – v0.6） |
+| `docs/design.md` | 完整技术设计文档（v0.1 – v0.7） |
 
 ---
 

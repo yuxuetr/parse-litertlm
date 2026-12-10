@@ -170,7 +170,24 @@ v0.3 closes every remaining metadata/topology/quantization gap in the `.litertlm
 
 ---
 
-## 8. Verification & Testing Strategy
+## 8. v0.7 Interactive Visualization, Multimodal Recovery & Robustness
+
+- **Responsibility-Based Modularization (`src/arch/`, `src/export/`)**:
+  - Split `src/arch.rs` into `src/arch/{mod,types,pipeline,quant,lm,vision,multimodal,memory,tests}.rs` and `src/export.rs` into `src/export/{mod,summary,arch_text,dot,html,tests}.rs` while preserving 100% public crate API backward compatibility.
+- **Zero-Dependency Single-File Interactive HTML Explorer & Model Explorer JSON (`src/export/html.rs`, `src/export/explorer_template.html`)**:
+  - `arch --html <FILE>` emits an offline self-contained HTML workbench (light/dark themes, zero external CDN/network references, strict `<script type="application/json">` escaping, DOM-builder rendering without unsafe `innerHTML`) supporting Level 1 (System Pipeline) -> Level 2 (Layer Schedule & Multimodal Blocks) -> Level 3 (Pan/Zoom Sugiyama-style Op DAG sliced by `[start_op, end_op)` with composite decomposition drill-in).
+  - `arch --model-explorer-json <FILE>` (and the browser's built-in download action) exports Google AI Edge Model Explorer compatible `ModelExplorerCollection` JSON graphs with semantic `/` layer and sub-block namespaces (`language_model/layer_XX/{mixer,ffn}`, `vision_encoder/layer_XX/{attn,mlp}`, `audio_encoder/layer_XX/{ffn1,attn,conv,ffn2}`, `mtp_drafter/layer_XX/{mixer,ffn}`).
+- **Deep Multimodal & Speculative Drafter Recovery (`src/arch/multimodal.rs`, `src/hf_config.rs`)**:
+  - Recovers `AudioEncoderArch` (Conformer Macaron `FFN1 -> Attn -> DepthwiseConv -> FFN2` and Transformer audio encoders, stem subsampling conv count, conv kernel size, heads/FFN/norms), `MtpDrafterArch` (input fusion projections + decoder layers + optional LM head), and `MultimodalAdapterArch` (`VisionAdapter`/`AudioAdapter` dims, pooling ops, activations, norms, projections).
+  - Extends `src/hf_config.rs` with `HfAudioConfig` parsing (Gemma 3n/4 Conformer and Whisper/Qwen audio keys) and tri-state `audio.*` reconciliation.
+- **Fuzzing, Parser Hardening & Release Automation (`fuzz/`, `tests/adversarial_corpus.rs`, `.github/workflows/build.yml`)**:
+  - Hardened binary parsers against FlatBuffer DAG bombs (input-proportional `VerifierOptions`), FlexBuffer node bombs (`FLEXBUFFER_MAX_NODES = 4096`), `usize::MAX` tokenizer vocab ID overflow, and tiny-input huge-header pre-allocation bombs.
+  - Added 4 standalone `cargo-fuzz` targets (`parse_litertlm`, `parse_tflite`, `decode_hf_tokenizer`, `decode_sp_tokenizer`), checked-in adversarial seed corpus, and stable-Rust deterministic regression + real 129 MiB zlib bomb tests in `tests/adversarial_corpus.rs`.
+  - Added 5-target prebuilt release build matrix (`aarch64-apple-darwin`, `x86_64-apple-darwin`, `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `x86_64-pc-windows-msvc`) with `SHA256SUMS.txt` and `crates.io` `cargo package --locked` CI verification.
+
+---
+
+## 9. Verification & Testing Strategy
 
 - **Unit & Integration Tests (synthetic binary fixtures)**:
   - Programmatically construct genuine FlatBuffers binary `.litertlm` files using `flatbuffers::FlatBufferBuilder` and `flexbuffers::Builder`, covering:

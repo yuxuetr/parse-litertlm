@@ -17,10 +17,10 @@ Modern on-device `.litertlm` bundles can exceed **27 GiB** across multiple `TFLi
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/arch.dark.svg">
   <source media="(prefers-color-scheme: light)" srcset="docs/assets/arch.light.svg">
-  <img alt="Rust parse-litertlm 0.6.0 zero-copy binary parser and neural architecture recovery architecture diagram: read-only mmap inputs (.litertlm bundle, standalone .tflite, optional local HF config.json) flow through Layer 1 Container, Protobuf, and Tokenizer decoders, Layer 2 ModelDag (SignatureDefs, state feedback loops, call graph, deduplicated weights), Layer 3 SubgraphDag (all 80 non-empty BuiltinOptions/BuiltinOptions2, FlexBuffers custom/composite attrs, tensor quantization, sparsity, and tiny inline control constants), Layer 4 semantic architecture recovery (residual spine, GDN/QSA/SWA/KV-Shared/MoE/PLE/ViT, quantization audit, static memory footprint, and offline tri-state HF config reconciliation), to CLI and Rust library outputs (inspect, dag, dot, arch, diff)." src="docs/assets/arch.light.svg" width="100%">
+  <img alt="Rust parse-litertlm 0.7.0 zero-copy binary parser and neural architecture recovery architecture diagram: read-only mmap inputs (.litertlm bundle, standalone .tflite, optional local HF config.json) flow through Layer 1 Container, Protobuf, and Tokenizer decoders, Layer 2 ModelDag (SignatureDefs, state feedback loops, call graph, deduplicated weights), Layer 3 SubgraphDag (all 80 non-empty BuiltinOptions/BuiltinOptions2, FlexBuffers custom/composite attrs, tensor quantization, sparsity, and tiny inline control constants), Layer 4 semantic architecture recovery (residual spine, GDN/QSA/SWA/KV-Shared/MoE/PLE/ViT/Audio Conformer/MTP/Adapters, quantization audit, static memory footprint, and offline tri-state HF config reconciliation), to CLI, HTML Explorer, Model Explorer JSON, and Rust library outputs (inspect, dag, dot, arch, diff)." src="docs/assets/arch.light.svg" width="100%">
 </picture>
 
-*Figure: `parse-litertlm` 0.6.0 Architecture Diagram (Zero-Copy `mmap` → Layer 1 Container → Layer 2 Model Graph → Layer 3 Subgraph DAG → Layer 4 Semantic Arch, Memory & Diff → CLI / Library Outputs).*
+*Figure: `parse-litertlm` 0.7.0 Architecture Diagram (Zero-Copy `mmap` → Layer 1 Container → Layer 2 Model Graph → Layer 3 Subgraph DAG → Layer 4 Semantic Arch, Memory & Diff → CLI / HTML Explorer / Library Outputs).*
 
 ---
 
@@ -44,14 +44,16 @@ Modern on-device `.litertlm` bundles can exceed **27 GiB** across multiple `TFLi
 - **Round-trip typed IR & streaming CLI JSON**: all public IR types derive both `serde::Serialize` and `serde::Deserialize`, and CLI `dag`/`arch --json` streams directly through a buffered `BufWriter` without materializing multi-MB JSON strings in memory.
 
 ### 3. Semantic Architecture Recovery & Offline HF Config Reconciliation
-- **Level-4 architecture recovery** (`src/arch.rs`):
+- **Level-4 architecture recovery** (`src/arch/`):
   - **System pipeline & multi-backend selection**: classifies `prefill_decode`, `embedder`, `per_layer_embedder`, `vision_encoder`, `vision_adapter`, `audio_*`, and `mtp_drafter` sections, infers host-orchestrated cross-section dataflow edges, supports `--section <N>` and `--backend <gpu|npu|cpu>` selection in `arch`, and explicitly surfaces unselected same-role backend variants (`unselected_variants`) in terminal and JSON reports.
-  - **Residual spine tracing**: handles standard `[1, 1, D]` decoders, multi-stream hyper-connection highways (e.g., Qwen4 4-stream `[1, 4, 2048]` + bottleneck gate), 1-hop reshape PLE injections, and 2D ViT spines.
-  - **Block & operator classification**: recovers `FullAttention`, `SlidingWindowAttention` (ring buffer), Gemma 3n/4 KV-Shared layers & 4-Norm (Pre+Post), `SparseAttention` (QSA + block indexer), `GatedDeltaNet` (short conv + recurrent state), `SwiGLU`, `GeGLU`, `GELU` (`approx` vs `exact`), `MoE` (+ scalar-sigmoid-gated shared expert), attention scaling factors, and NPU `DISPATCH_OP` fallbacks.
+  - **Residual spine tracing**: handles standard `[1, 1, D]` decoders, multi-stream hyper-connection highways (e.g., Qwen4 4-stream `[1, 4, 2048]` + bottleneck gate), 1-hop reshape PLE injections, 2D ViT spines, and Conformer/Transformer audio encoders.
+  - **Block & multimodal recovery**: recovers `FullAttention`, `SlidingWindowAttention` (ring buffer), Gemma 3n/4 KV-Shared layers & 4-Norm (Pre+Post), `SparseAttention` (QSA + block indexer), `GatedDeltaNet` (short conv + recurrent state), `SwiGLU`, `GeGLU`, `GELU` (`approx` vs `exact`), `MoE` (+ scalar-sigmoid-gated shared expert), Conformer/Transformer `AudioEncoder` blocks (subsampling convs, Macaron FFN1/Attn/DepthwiseConv/FFN2), `MtpDrafter` fusion projections + decoder layers, `VisionAdapter`/`AudioAdapter` pooling/norms/projections, attention scaling factors, and NPU `DISPATCH_OP` fallbacks.
   - **Quantization & parameter audit**: separates logical model parameters from `BlockwiseQuantization` scale tables (`quant_scale_bytes`), counts sparse tensors, and audits `quantized_bias_type`.
   - **Static on-device memory footprint estimator**: computes per-component weight residency, context-parameterized state memory (linear Global KV, fixed-cap SWA ring buffers, zero-overhead KV-Shared layers, constant GatedDeltaNet/recurrent state across 4K / 32K / `default_ctx` / `max_ctx`), and top-level liveness-based canonical `decode` activation peak bytes (excluding weights, persistent state, and in-place state aliases) in both terminal tables and `arch --json`.
+- **Interactive offline HTML explorer & Model Explorer JSON** (`src/export/html.rs`): `parse-litertlm arch --html <FILE>` emits a zero-dependency single-file interactive HTML workbench with light/dark themes and Level 1 (System Pipeline) → Level 2 (Layer Schedule & Multimodal Blocks) → Level 3 (Pan/Zoom Subgraph Op DAG with composite drill-in) navigation; `--model-explorer-json <FILE>` exports Google AI Edge Model Explorer compatible JSON graphs with hierarchical layer/sub-block namespaces.
 - **Cross-version / cross-quantization / cross-backend model diff** (`src/diff.rs`): `parse-litertlm diff <A> <B>` compares components (matching across backend swaps like `gpu -> npu`), weight bytes, quantization buckets and scale tables, operator histograms (including NPU `DISPATCH_OP` ratio), layer schedules, KV/state capacity, metadata drift (`system`, `llm`, `executor`, TFLite `Model.metadata`), and tokenizer stats — with `--section-a/b`, `--backend-a/b` (including single-container multi-backend self-diff), `--json`, and CI-friendly `--fail-on-change` (exit code `2`).
-- **Offline HuggingFace `config.json` reconciliation** (`src/hf_config.rs`): cross-checks binary facts against local `config.json` (flat or nested multimodal `text_config`/`vision_config`) with tri-state reporting (`MATCH`, `DIVERGENCE`, `CFG_ONLY`, `BIN_ONLY`), including partial RoPE scaling (`effective_theta = max_timescale^partial_rotary_factor`) and split context reconciliation (`config.max_position_embeddings`, physical KV cache capacity with alignment-slot annotation, and `binary.deploy_max_num_tokens`) — never overwriting binary deployment truth.
+- **Offline HuggingFace `config.json` reconciliation** (`src/hf_config.rs`): cross-checks binary facts against local `config.json` (flat or nested multimodal `text_config`/`vision_config`/`audio_config`) with tri-state reporting (`MATCH`, `DIVERGENCE`, `CFG_ONLY`, `BIN_ONLY`), including partial RoPE scaling (`effective_theta = max_timescale^partial_rotary_factor`) and split context reconciliation (`config.max_position_embeddings`, physical KV cache capacity with alignment-slot annotation, and `binary.deploy_max_num_tokens`) — never overwriting binary deployment truth.
+- **Adversarial parser hardening & fuzzing** (`fuzz/`, `tests/adversarial_corpus.rs`): proportional FlatBuffer verifier limits, 4,096-node FlexBuffers budget, 128 MiB zlib bomb guard with bounded initial reservation, saturating vocab ID math, 4 `cargo-fuzz` harnesses, and deterministic corpus regression tests.
 
 ---
 
@@ -101,6 +103,10 @@ parse-litertlm arch model.litertlm --backend npu
 
 # Reconcile against a local HuggingFace config.json (or repo directory) and export JSON
 parse-litertlm arch model.litertlm --config /path/to/hf_repo/config.json --json -o arch.json
+
+# Export a zero-dependency interactive HTML explorer or Google AI Edge Model Explorer JSON graph
+parse-litertlm arch model.litertlm --html explorer.html
+parse-litertlm arch model.litertlm --model-explorer-json model_explorer.json
 
 # 3. Export the complete lossless 3-layer hierarchical DAG as JSON
 parse-litertlm dag model.litertlm -o model_dag.json
@@ -210,7 +216,7 @@ fn inspect_model(model_path: &str, hf_config_path: Option<&str>) -> Result<(), p
 | `src/export.rs` | Terminal summaries (`inspect`, `arch`) and Graphviz DOT exporters (op-level & architecture-level) |
 | `src/main.rs` | `parse-litertlm` CLI (`inspect`, `arch`, `dag`, `dot`, `diff`) |
 | `schemas/` & `scripts/gen_schemas.sh` | Vendored upstream LiteRT-LM / LiteRT `.fbs` & `.proto` schemas and FlatBuffers codegen helper |
-| `docs/design.md` | Full technical design specification (v0.1 – v0.6) |
+| `docs/design.md` | Full technical design specification (v0.1 – v0.7) |
 
 ---
 
