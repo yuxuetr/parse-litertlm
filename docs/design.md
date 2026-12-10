@@ -156,7 +156,21 @@ v0.3 closes every remaining metadata/topology/quantization gap in the `.litertlm
 
 ---
 
-## 7. Verification & Testing Strategy
+## 7. v0.6 Model Comparison & Static On-Device Memory Auditing
+
+- **Model Diff Engine (`src/diff.rs`, `parse-litertlm diff <A> <B>`)**:
+  - Supports comparing `.litertlm` vs `.litertlm`, standalone `.tflite` vs `.tflite`, mixed container/standalone comparisons, and single-container cross-backend self-diffs (`--backend-a gpu --backend-b npu` / `--section-a` / `--section-b`).
+  - Matches components across backend swaps (`(role, model_type, backend)` -> `(role, model_type)` -> named `role`) rather than emitting noisy remove+add pairs.
+  - Reports deltas across container overview, component weights/signatures/attributes, quantization buckets & scale tables, operator histograms & `CUSTOM:DISPATCH_OP` ratio, LM dimensions/layer schedules/per-layer diffs/KV cache roles, metadata drift (`system`, `llm` with SHA-256 template fingerprinting, `executor`, TFLite `Model.metadata`), and tokenizer stats.
+  - Supports `--json`, `--compact`, `-o`, and `--fail-on-change` (returning exit code `2` when differences exist, matching `--verify-sha256` audit semantics).
+- **Static On-Device Memory Footprint Estimator (`src/arch.rs`, `src/export.rs`)**:
+  - Computes deduplicated per-component and total weight residency (`weights_total_bytes`, `component_weights`).
+  - Computes context-parameterized state memory (`StateMemorySummary`, `ContextMemoryPoint`) from canonical `decode` resident state buffers (`state_feedback_edges` + unmatched `TensorRole::State` inputs, avoiding input/output double counting): linear-scaling Global KV (`global_kv_bytes_per_token`), fixed-cap SWA ring buffers (`swa_fixed_cap_bytes`), zero-overhead KV-Shared layers (`kv_shared_layers`), and constant GatedDeltaNet/PLE/conv recurrent states (`recurrent_state_bytes`) evaluated across standard and model-native context points (`4K`, `32K`, `default_ctx`, `max_ctx`).
+  - Computes canonical `decode` subgraph top-level liveness-based peak activation bytes (`ActivationPeakEstimate`) by walking operator order and tracking tensor birth/last-consumer lifetimes while excluding constant weights, persistent state buffers, and in-place state update aliases (`odml.cache_update` / `odml.update_kv_cache` / `gated_delta_update`).
+
+---
+
+## 8. Verification & Testing Strategy
 
 - **Unit & Integration Tests (synthetic binary fixtures)**:
   - Programmatically construct genuine FlatBuffers binary `.litertlm` files using `flatbuffers::FlatBufferBuilder` and `flexbuffers::Builder`, covering:

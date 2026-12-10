@@ -17,10 +17,10 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/arch-zh.dark.svg">
   <source media="(prefers-color-scheme: light)" srcset="docs/assets/arch-zh.light.svg">
-  <img alt="Rust parse-litertlm 0.5.0 零拷贝二进制解析与网络架构还原架构图：自上而下涵盖只读 mmap 输入（.litertlm 模型包、独立 .tflite、可选本地 HF config.json）、Layer 1 容器与元数据解码（container.rs、proto.rs、tokenizer.rs）、Layer 2 模型图（ModelDag、状态反馈回路与跨子图调用、物理权重去重）、Layer 3 子图数据流 DAG（全部 80 个非空 BuiltinOptions/BuiltinOptions2、FlexBuffers 自定义与复合属性、张量量化/稀疏/极小内联控制常量）、Layer 4 语义级网络架构还原（残差主干、GDN/QSA/SWA/KV-Shared/MoE/PLE/ViT、量化参数审计与离线三态 HF 对账），输出 inspect、dag、dot 与 arch。" src="docs/assets/arch-zh.light.svg" width="100%">
+  <img alt="Rust parse-litertlm 0.6.0 零拷贝二进制解析与网络架构还原架构图：自上而下涵盖只读 mmap 输入（.litertlm 模型包、独立 .tflite、可选本地 HF config.json）、Layer 1 容器与元数据解码（container.rs、proto.rs、tokenizer.rs）、Layer 2 模型图（ModelDag、状态反馈回路与跨子图调用、物理权重去重）、Layer 3 子图数据流 DAG（全部 80 个非空 BuiltinOptions/BuiltinOptions2、FlexBuffers 自定义与复合属性、张量量化/稀疏/极小内联控制常量）、Layer 4 语义级网络架构还原（残差主干、GDN/QSA/SWA/KV-Shared/MoE/PLE/ViT、量化参数审计、静态端侧内存估算与离线三态 HF 对账），输出 inspect、dag、dot、arch 与 diff。" src="docs/assets/arch-zh.light.svg" width="100%">
 </picture>
 
-*图：`parse-litertlm` 0.5.0 零拷贝二进制解析与架构还原架构图（只读映射输入 → 容器与元数据 → 模型图 → 子图 DAG → 语义架构还原与对账 → CLI 与库输出）。*
+*图：`parse-litertlm` 0.6.0 零拷贝二进制解析与架构还原架构图（只读映射输入 → 容器与元数据 → 模型图 → 子图 DAG → 语义架构还原、内存估算与对比 → CLI 与库输出）。*
 
 ---
 
@@ -49,6 +49,8 @@
   - **残差主干追踪**：支持标准 `[1, 1, D]` 解码器、多流超连接残差高速路（如 Qwen4 4-stream `[1, 4, 2048]` + bottleneck 门控）、1-hop Reshape PLE 注入以及 2D ViT 主干。
   - **层内子模块分类**：精准识别 `FullAttention`、`SlidingWindowAttention`（环形缓存）、Gemma 3n/4 KV-Shared 层与 4-Norm（Pre+Post）、`SparseAttention`（QSA + 块索引器）、`GatedDeltaNet`（短卷积 + 循环状态）、`SwiGLU`、`GeGLU`、`GELU`（`approx`/`exact`）、`MoE`（含标量 Sigmoid 门控共享专家）、注意力缩放因子与 NPU `DISPATCH_OP`。
   - **量化与参数审计**：将 `BlockwiseQuantization` 的 scale 表与逻辑参数量解耦统计，汇报稀疏张量数与 `quantized_bias_type`。
+  - **静态端侧内存占用估算**：在 `arch` 终端报告与 JSON 中估算各组件权重常驻、按上下文长度参数化的状态内存（线性增长的 Global KV、固定容量 SWA 环形缓存、零开销 KV-Shared 层、常量 GatedDeltaNet/循环状态，覆盖 4K / 32K / `default_ctx` / `max_ctx`），以及 canonical `decode` 子图基于活跃期分析的峰值激活字节数（自动排除权重、常驻状态与原地更新别名）。
+- **跨版本 / 跨量化 / 跨后端模型对比审计**（`src/diff.rs`）：`parse-litertlm diff <A> <B>` 对比组件结构（支持 `gpu -> npu` 等同角色后端切换匹配）、权重体积、量化桶与 scale 表、算子直方图与 `DISPATCH_OP` 卸载占比、层调度与 KV/状态容量、四类元数据漂移以及分词器统计；支持 `--section-a/b`、`--backend-a/b`（含同容器跨后端自对比）、`--json` 及 CI 回归门禁 `--fail-on-change`（存在变更时返回退出码 `2`）。
 - **离线 HuggingFace `config.json` 三态对账**（`src/hf_config.rs`）：零联网对比本地 `config.json`（兼容扁平与多模态嵌套 `text_config`/`vision_config`），逐项输出 `MATCH` / `DIVERGENCE` / `CFG_ONLY` / `BIN_ONLY`，支持 Partial RoPE 有效基数换算（`effective_theta = max_timescale^partial_rotary_factor`）及三类上下文指标分列（`config.max_position_embeddings`、KV Cache 物理分配容量含对齐槽说明、`binary.deploy_max_num_tokens`），绝不静默覆盖二进制部署事实。
 
 ---
@@ -112,6 +114,11 @@ parse-litertlm dot model.litertlm --subgraph decode --expand-composites --op-ran
 
 # 使用 Graphviz 渲染为 SVG
 dot -Tsvg arch.dot -o arch.svg
+
+# 5. 对比两个 .litertlm / .tflite 构建产物（跨版本、跨量化或跨后端回归审计）
+parse-litertlm diff model_v1.litertlm model_v2.litertlm
+parse-litertlm diff multi.litertlm multi.litertlm --backend-a gpu --backend-b npu
+parse-litertlm diff base.litertlm candidate.litertlm --json --fail-on-change -o diff.json  # 有差异时返回退出码 2
 ```
 
 ---
@@ -162,12 +169,13 @@ fn inspect_model(model_path: &str, hf_config_path: Option<&str>) -> Result<(), p
 | `src/tokenizer.rs` | 纯 Rust 解码 `HF_Tokenizer_Zlib`（`flate2`）与 `SP_Tokenizer`（`prost` `ModelProto`）及 Token ID 反查 |
 | `src/dag.rs` | 强类型三层层级 DAG IR（`ContainerDag`、`ModelDag`、`SubgraphDag`、张量、算子与数据流边） |
 | `src/tflite.rs` | 零拷贝 TFLite FlatBuffers 解析器，覆盖全部 80 个非空算子选项、FlexBuffers、元数据、稀疏性与极小内联常量 |
-| `src/arch.rs` | Level-4 语义网络架构还原引擎（多组件流水线、残差主干、Mixer/FFN/MoE/ViT/PLE 与量化参数审计） |
+| `src/arch.rs` | Level-4 语义网络架构还原引擎（多组件流水线、残差主干、Mixer/FFN/MoE/ViT/PLE、量化参数审计与静态端侧内存估算） |
+| `src/diff.rs` | 模型对比审计引擎（`diff_models`、`diff_containers`、`diff_standalone_models` 与终端 Diff 报告格式化） |
 | `src/hf_config.rs` | 离线 HuggingFace `config.json` 解析与三态交叉对账引擎 |
 | `src/export.rs` | 终端摘要（`inspect`、`arch`）与 Graphviz DOT 导出器（算子级与架构级） |
-| `src/main.rs` | `parse-litertlm` 命令行入口（`inspect`、`arch`、`dag`、`dot`） |
+| `src/main.rs` | `parse-litertlm` 命令行入口（`inspect`、`arch`、`dag`、`dot`、`diff`） |
 | `schemas/` 与 `scripts/gen_schemas.sh` | 上游 LiteRT-LM / LiteRT `.fbs` 与 `.proto` 定义及 FlatBuffers 代码生成脚本 |
-| `docs/design.md` | 完整技术设计文档（v0.1 – v0.5） |
+| `docs/design.md` | 完整技术设计文档（v0.1 – v0.6） |
 
 ---
 

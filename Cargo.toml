@@ -1,6 +1,6 @@
 [package]
 name = "parse-litertlm"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2024"
 description = "Zero-copy pure-Rust parser, hierarchical DAG extractor, neural architecture recoverer, and quantization auditor for .litertlm and .tflite models"
 license = "Apache-2.0"
