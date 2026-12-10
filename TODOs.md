@@ -37,3 +37,56 @@ Verified against `litert-lm-peek`, `litert-lm describe`, and raw protobuf bytes 
 - [x] **Task 22** *(DONE)*: Display non-standard section attributes (especially `prefer_activation_type`, e.g., `float16` on `tf_lite_prefill_decode`) in `parse-litertlm inspect` and `parse-litertlm arch` terminal tables
 - [x] **Task 23** *(DONE)*: Clarify tokenizer token-list heading in `src/export.rs` (currently prints `special_tokens (33)` while summary says `added=33, special=27`, because 6 FIM/repo tokens have `special=false`)
 - [x] **Task 24** *(DONE)*: Surface `sampler_params` (`TOP_P`/`k`/`p`/`temperature`) in `parse-litertlm arch` report and `arch --json` output for parity with `inspect`, `litert-lm-peek`, and `litert-lm describe`
+
+## v0.5: Engineering Hardening, Multi-Backend Support & Performance
+
+- [ ] **Task 25**: Fix CI workflow gates and tag-triggered release automation in `.github/workflows/build.yml`
+  - Add `tags: ['v*']` trigger so `git-cliff` changelog generation and `softprops/action-gh-release` actually execute on releases
+  - Remove unused `cargo-llvm-cov` installation (or wire an actual coverage step), add `typos` and `cargo deny check` gates, and add macOS/Windows build+test matrix coverage for `memmap2`
+- [ ] **Task 26**: Support multi-backend section selection in `arch` (`--section` / `--backend`) and surface unselected same-role variants
+  - Add `--section` and `--backend` filters to `parse-litertlm arch` in `src/main.rs` (matching `inspect`, `dag`, and `dot`)
+  - Prevent `find_model_by_role` in `src/arch.rs` from silently dropping additional GPU/NPU/CPU variants of the same `ComponentRole`, surfacing unselected variants in terminal and JSON output with unit tests
+- [ ] **Task 27**: Clean up unused `ParseError::SectionSha256Mismatch` and derive `serde::Deserialize` on public IR types
+  - Remove the unconstructed `SectionSha256Mismatch` variant from `src/error.rs`
+  - Derive `Deserialize` across `ContainerDag`, `ModelDag`, `SubgraphDag`, `ArchitectureReport`, and nested public IR structs (`src/dag.rs`, `src/arch.rs`, `src/container.rs`, `src/proto.rs`, `src/tokenizer.rs`, `src/hf_config.rs`) with JSON round-trip tests
+- [ ] **Task 28**: Stream CLI JSON output via `BufWriter` and eliminate full-DOM `serde_json::Value` allocation in `HF_Tokenizer_Zlib` decoding
+  - Profile real `.litertlm` parse breakdown first to establish a measured baseline before and after optimization
+  - Replace `serde_json::to_string(_pretty)` buffering in `src/main.rs` with streaming `BufWriter` + `serde_json::to_writer(_pretty)`
+  - Replace dynamic `serde_json::Value` DOM parsing in `src/tokenizer.rs` with a minimal typed `Deserialize` structure using `serde::de::IgnoredAny` to skip `model.merges` while preserving exact output and regression tests
+- [ ] **Task 29**: Sync `README.md`, `README_CN.md`, and `docs/design.md` with v0.4–v0.5 changes, bump version, and validate release readiness
+  - Update bilingual README capability bullets and `arch` example output (`Qwen4`, `Sampler:`, `Attributes` column, partial RoPE scaling, split context metrics, SHA-256 exit code `2`, `arch --section`)
+  - Document v0.4–v0.5 changes in `docs/design.md`, bump `Cargo.toml` version, run all quality gates (`fmt`, `clippy`, `nextest`, `typos`, `deny`), and reinstall local `parse-litertlm` binary
+
+## v0.6: Model Comparison & On-Device Memory Auditing
+
+- [ ] **Task 30**: Implement `parse-litertlm diff <A> <B>` for cross-version, cross-quantization, and cross-backend regression auditing
+  - Add `src/diff.rs` and `diff` CLI subcommand (terminal diff summary, `--json`, and optional `--fail-on-change` CI exit code) comparing components, weight sizes, quantization buckets and scale tables, operator histograms (`DISPATCH_OP` ratio), layer schedules, KV cache capacity, metadata, and tokenizer stats
+  - Add synthetic dual-model regression tests covering quantization changes, backend swaps, and metadata drift
+- [ ] **Task 31**: Add static on-device memory footprint estimator (weights, KV/recurrent state by context length, and decode activation peak)
+  - Compute component weight residency, context-parameterized state memory (Global KV, fixed-cap SWA ring buffer, zero-overhead KV-Shared layers, constant GatedDeltaNet recurrent state at e.g. 4K / 32K / `default_ctx`), and canonical `decode` subgraph liveness-based peak activation bytes in `src/arch.rs`
+  - Expose structured estimates in `ArchitectureReport` JSON and `parse-litertlm arch` terminal tables with unit tests
+
+## v0.7: Interactive Visualization, Multimodal Recovery & Robustness
+
+- [ ] **Task 32**: Modularize `src/arch.rs` and `src/export.rs` along real responsibility boundaries ahead of v0.7 feature additions
+  - Split `src/arch.rs` into `src/arch/{mod,types,pipeline,lm,vision,quant}.rs` and `src/export.rs` into `src/export/{mod,summary,arch_text,dot}.rs` while preserving 100% public crate API compatibility
+- [ ] **Task 33**: Add zero-dependency single-file interactive HTML architecture explorer (`arch --html <FILE>`) with Level 1->2->3 click-to-zoom
+  - Leverage recovered `[start_op, end_op)` layer/block anchors and `ModelDag` subgraphs to emit an offline self-contained HTML report (System Pipeline -> Layer Schedule -> Subgraph Op DAG drill-down + quantization breakdown)
+  - Optionally support exporting Google AI Edge Model Explorer compatible JSON graphs
+- [ ] **Task 34**: Recover deep block structure for `AudioEncoder`, `MtpDrafter`, and multimodal adapters plus `audio_config` HF reconciliation
+  - Extend `ArchitectureReport` to recover layer/projection structures for Audio Encoders (e.g. Gemma 3n/4 Conformer), MTP Drafters, and Vision/Audio Adapters
+  - Add `audio_config` parsing and tri-state reconciliation in `src/hf_config.rs` with synthetic regression tests
+- [ ] **Task 35**: Add `cargo-fuzz` targets and adversarial binary corpus for parser hardening
+  - Fuzz `parse_litertlm_bytes`, `parse_tflite_bytes`, `decode_hf_tokenizer_zlib`, and `decode_sp_tokenizer` to guard against panics, integer overflows, and memory-amplification bombs on untrusted inputs
+- [ ] **Task 36**: Publish cross-platform prebuilt release artifacts and verify `crates.io` packaging
+  - Build and attach macOS (arm64/x64), Linux (x64/arm64), and Windows (x64) release archives with SHA-256 checksums in `.github/workflows/build.yml`
+  - Verify `cargo package --list` excludes unnecessary large assets and passes clean dry-run packaging
+
+## Deferred / Non-Goals (Current Version)
+
+Items intentionally excluded from active milestones, with concrete re-evaluation gates:
+
+- **Container writing / repacking / TFLite graph surgery**: Out of scope for a read-only zero-copy parser and auditor; re-evaluate as a separate subcommand/crate only when offline metadata patching or section pruning without Python becomes a concrete requirement.
+- **Multi-threaded (`rayon`) section parsing**: Single-threaded parsing already completes 27.38 GiB Qwen4-35B-A3B in `0.36s`; re-evaluate only if real-model profiling shows single-file parse latency `> 1.0s` with `> 50%` spent in multi-section or multi-subgraph loops.
+- **Plugin / trait-registry abstraction for `arch.rs`**: Only one IR frontend (LiteRT-LM / TFLite) exists today; re-evaluate only when adding a second real IR frontend (e.g., GGUF or ONNX) targeting the same Level-4 `ArchitectureReport`.
+- **Non-LLM metadata proto sections (`EmbeddingMetadataProto`, `Text2SpeechMetadataProto`, `Speech2TextMetadataProto`, `Text2ImageMetadataProto`, `Any2AnyMetadataProto`)**: Currently preserved as typed section directory entries; add `prost` payload decoders on demand once real `.litertlm` specimens carrying those sections are available for verification.
