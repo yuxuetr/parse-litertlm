@@ -140,12 +140,16 @@ pub fn decode_hf_tokenizer_zlib(
   }
 
   let mut decoder = ZlibDecoder::new(compressed_slice).take(MAX_TOKENIZER_JSON_BYTES + 1);
-  let mut inflated = Vec::with_capacity(
-    expected_len
-      .and_then(|v| usize::try_from(v).ok())
-      .unwrap_or(64 * 1024)
-      .min(32 * 1024 * 1024),
-  );
+  // Scale initial reservation with compressed input length to defeat pre-allocation bombs
+  // crafted via a tiny corrupt payload with a huge declared uncompressed header length.
+  let max_initial_reserve = compressed_slice
+    .len()
+    .saturating_mul(8)
+    .clamp(4 * 1024, 8 * 1024 * 1024);
+  let initial_cap = expected_len
+    .and_then(|v| usize::try_from(v).ok())
+    .map_or(max_initial_reserve, |exp| exp.min(max_initial_reserve));
+  let mut inflated = Vec::with_capacity(initial_cap);
   decoder
     .read_to_end(&mut inflated)
     .map_err(|err| ParseError::InvalidTokenizer {
@@ -206,7 +210,9 @@ pub fn decode_hf_tokenizer_zlib(
     (None, None) => None,
   };
   let base_vocab_size = parsed.model.base_vocab_size;
-  let total_vocab_size = max_id.map_or(base_vocab_size, |m| (m + 1).max(base_vocab_size));
+  let total_vocab_size = max_id.map_or(base_vocab_size, |m| {
+    m.saturating_add(1).max(base_vocab_size)
+  });
 
   let pipeline_raw = TokenizerPipelineInfo {
     normalizer: extract_hf_stage_type(parsed.normalizer.as_ref()),

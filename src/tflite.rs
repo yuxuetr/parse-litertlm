@@ -17,6 +17,7 @@ use crate::proto::{StateBufferSpec, StateBufferType};
 use crate::schema::tflite;
 
 const FLEXBUFFER_MAX_DEPTH: usize = 32;
+const FLEXBUFFER_MAX_NODES: usize = 4_096;
 const RAW_HEX_PREVIEW_BYTES: usize = 64;
 const MAX_METADATA_DECODE_BYTES: usize = 65_536;
 const MAX_INLINE_CONST_BYTES: usize = 64;
@@ -42,8 +43,8 @@ pub fn parse_tflite_bytes(
 ) -> Result<ModelDag, ParseError> {
   let verifier_opts = VerifierOptions {
     max_depth: 128,
-    max_tables: 10_000_000,
-    max_apparent_size: usize::MAX / 2,
+    max_tables: (bytes.len() / 4).clamp(16_384, 10_000_000),
+    max_apparent_size: bytes.len().saturating_mul(16).max(64 * 1024 * 1024),
     ..VerifierOptions::default()
   };
   let ctx_label = context
@@ -225,8 +226,9 @@ fn decode_metadata_bytes(bytes: &[u8]) -> ModelMetadataValue {
       };
     }
 
-    if let Ok(value) =
-      flexbuffers::Reader::get_root(bytes).and_then(|root| flexbuffer_to_json(root, 0))
+    let mut node_budget = FLEXBUFFER_MAX_NODES;
+    if let Ok(value) = flexbuffers::Reader::get_root(bytes)
+      .and_then(|root| flexbuffer_to_json(root, 0, &mut node_budget))
     {
       return ModelMetadataValue::Flexbuffers { value };
     }
@@ -2031,7 +2033,10 @@ fn extract_custom_options(
 /// Decodes FlexBuffers custom/composite options into JSON, falling back to hex preview
 /// for non-FlexBuffers binary payloads (such as NPU AOT dispatch blobs).
 pub fn decode_custom_options_bytes(bytes: &[u8]) -> DecodedCustomOptions {
-  match flexbuffers::Reader::get_root(bytes).and_then(|root| flexbuffer_to_json(root, 0)) {
+  let mut node_budget = FLEXBUFFER_MAX_NODES;
+  match flexbuffers::Reader::get_root(bytes)
+    .and_then(|root| flexbuffer_to_json(root, 0, &mut node_budget))
+  {
     Ok(value) => DecodedCustomOptions::Flexbuffers { value },
     Err(_) => DecodedCustomOptions::RawHex {
       len: bytes.len(),
@@ -2043,12 +2048,19 @@ pub fn decode_custom_options_bytes(bytes: &[u8]) -> DecodedCustomOptions {
 fn flexbuffer_to_json(
   reader: flexbuffers::Reader<&[u8]>,
   depth: usize,
+  node_budget: &mut usize,
 ) -> Result<Value, flexbuffers::ReaderError> {
   use flexbuffers::FlexBufferType;
 
   if depth > FLEXBUFFER_MAX_DEPTH {
     return Ok(Value::String("<flexbuffer max depth exceeded>".to_owned()));
   }
+  if *node_budget == 0 {
+    return Ok(Value::String(
+      "<flexbuffer node budget exceeded>".to_owned(),
+    ));
+  }
+  *node_budget -= 1;
 
   #[allow(deprecated)]
   match reader.flexbuffer_type() {
@@ -2080,7 +2092,17 @@ fn flexbuffer_to_json(
       let map_reader = reader.get_map()?;
       let mut out = Map::new();
       for (key, val_reader) in map_reader.iter_keys().zip(map_reader.iter_values()) {
-        out.insert(key.to_owned(), flexbuffer_to_json(val_reader, depth + 1)?);
+        if *node_budget == 0 {
+          out.insert(
+            "__truncated__".to_owned(),
+            Value::String("<flexbuffer node budget exceeded>".to_owned()),
+          );
+          break;
+        }
+        out.insert(
+          key.to_owned(),
+          flexbuffer_to_json(val_reader, depth + 1, node_budget)?,
+        );
       }
       Ok(Value::Object(out))
     }
@@ -2101,9 +2123,16 @@ fn flexbuffer_to_json(
     | FlexBufferType::VectorUInt4
     | FlexBufferType::VectorFloat4 => {
       let vec_reader = reader.get_vector()?;
-      let mut out = Vec::with_capacity(vec_reader.len());
+      let cap = vec_reader.len().min(*node_budget);
+      let mut out = Vec::with_capacity(cap);
       for item in vec_reader.iter() {
-        out.push(flexbuffer_to_json(item, depth + 1)?);
+        if *node_budget == 0 {
+          out.push(Value::String(
+            "<flexbuffer node budget exceeded>".to_owned(),
+          ));
+          break;
+        }
+        out.push(flexbuffer_to_json(item, depth + 1, node_budget)?);
       }
       Ok(Value::Array(out))
     }

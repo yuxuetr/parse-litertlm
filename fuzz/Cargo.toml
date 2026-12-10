@@ -1,0 +1,43 @@
+[package]
+name = "parse-litertlm-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+parse-litertlm = { path = ".." }
+
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "parse_litertlm"
+path = "fuzz_targets/parse_litertlm.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "parse_tflite"
+path = "fuzz_targets/parse_tflite.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "decode_hf_tokenizer"
+path = "fuzz_targets/decode_hf_tokenizer.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "decode_sp_tokenizer"
+path = "fuzz_targets/decode_sp_tokenizer.rs"
+test = false
+doc = false
+bench = false

@@ -76,7 +76,7 @@ Verified against `litert-lm-peek`, `litert-lm describe`, and raw protobuf bytes 
 - [x] **Task 34** *(DONE)*: Recover deep block structure for `AudioEncoder`, `MtpDrafter`, and multimodal adapters plus `audio_config` HF reconciliation
   - Extend `ArchitectureReport` to recover layer/projection structures for Audio Encoders (e.g. Gemma 3n/4 Conformer), MTP Drafters, and Vision/Audio Adapters
   - Add `audio_config` parsing and tri-state reconciliation in `src/hf_config.rs` with synthetic regression tests
-- [ ] **Task 35**: Add `cargo-fuzz` targets and adversarial binary corpus for parser hardening
+- [x] **Task 35** *(DONE)*: Add `cargo-fuzz` targets and adversarial binary corpus for parser hardening
   - Fuzz `parse_litertlm_bytes`, `parse_tflite_bytes`, `decode_hf_tokenizer_zlib`, and `decode_sp_tokenizer` to guard against panics, integer overflows, and memory-amplification bombs on untrusted inputs
 - [ ] **Task 36**: Publish cross-platform prebuilt release artifacts and verify `crates.io` packaging
   - Build and attach macOS (arm64/x64), Linux (x64/arm64), and Windows (x64) release archives with SHA-256 checksums in `.github/workflows/build.yml`
