@@ -2,14 +2,14 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::arch::{ArchitectureReport, FfnKind, LanguageModelArch, MixerKind, ResidualStreamKind};
 use crate::error::ParseError;
 
 /// Tri-state (plus binary-only discovery) verification outcome for one architectural field.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ReconciliationStatus {
   Match,
@@ -19,7 +19,7 @@ pub enum ReconciliationStatus {
 }
 
 /// One field-level comparison between the `.litertlm` binary DAG and an external HF `config.json`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReconciliationItem {
   pub field: String,
   pub status: ReconciliationStatus,
@@ -32,10 +32,10 @@ pub struct ReconciliationItem {
 }
 
 /// Summary and full field-level reconciliation against a local HuggingFace `config.json`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ConfigReconciliation {
   pub config_path: String,
-  #[serde(skip_serializing_if = "Vec::is_empty")]
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub architectures: Vec<String>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub model_type: Option<String>,
@@ -47,7 +47,7 @@ pub struct ConfigReconciliation {
 }
 
 /// Normalized subset of a HuggingFace `config.json` (flat or multimodal nested).
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct HfModelConfig {
   pub source_path: PathBuf,
   pub architectures: Vec<String>,
@@ -57,7 +57,7 @@ pub struct HfModelConfig {
 }
 
 /// Normalized text/backbone configuration fields.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct HfTextConfig {
   pub vocab_size: Option<usize>,
   pub hidden_size: Option<usize>,
@@ -86,7 +86,7 @@ pub struct HfTextConfig {
 }
 
 /// Normalized vision encoder configuration fields (when `vision_config` is present).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HfVisionConfig {
   pub num_layers: Option<usize>,
   pub hidden_size: Option<usize>,

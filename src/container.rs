@@ -4,7 +4,7 @@ use std::fs::File;
 use std::path::Path;
 
 use memmap2::{Mmap, MmapOptions};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::error::ParseError;
@@ -30,7 +30,7 @@ pub const SHA256_PLACEHOLDER: &str =
   "0000000000000000000000000000000000000000000000000000000000000000";
 
 /// Semantic version stored in the `.litertlm` 32-byte header prefix.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FormatVersion {
   pub major: u32,
   pub minor: u32,
@@ -44,9 +44,17 @@ impl fmt::Display for FormatVersion {
 }
 
 /// Typed value decoded from a FlatBuffers `KeyValuePair` (`VData` union).
-#[derive(Debug, Clone, PartialEq, Serialize)]
+///
+/// Variant order places `Bool`, `String`, 64-bit integer, and `Double` ahead of narrower numeric
+/// types so untagged JSON deserialization preserves full 64-bit integer and `f64` precision.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum MetadataValue {
+  Bool(bool),
+  String(String),
+  UInt64(u64),
+  Int64(i64),
+  Double(f64),
   UInt8(u8),
   Int8(i8),
   UInt16(u16),
@@ -54,11 +62,6 @@ pub enum MetadataValue {
   UInt32(u32),
   Int32(i32),
   Float32(f32),
-  Bool(bool),
-  String(String),
-  UInt64(u64),
-  Int64(i64),
-  Double(f64),
   Unknown { type_tag: u8 },
 }
 
@@ -93,7 +96,7 @@ impl fmt::Display for MetadataValue {
 }
 
 /// Known section payload types from `AnySectionDataType` with a forward-compatible fallback.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum SectionDataType {
   None,
   GenericBinaryData,
@@ -177,7 +180,7 @@ impl fmt::Display for SectionDataType {
 }
 
 /// Directory entry for a single section inside a `.litertlm` container.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SectionInfo {
   pub index: usize,
   pub data_type: SectionDataType,
@@ -212,7 +215,7 @@ impl SectionInfo {
 }
 
 /// Parsed outer header and section directory of a `.litertlm` container.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ContainerHeader {
   pub format_version: FormatVersion,
   pub file_size: u64,
@@ -222,7 +225,7 @@ pub struct ContainerHeader {
 }
 
 /// Result of checking a section's recorded SHA-256 digest against its payload bytes.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum Sha256CheckStatus {
   Verified,
@@ -232,7 +235,7 @@ pub enum Sha256CheckStatus {
 }
 
 /// Per-section SHA-256 verification summary.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SectionSha256Check {
   pub section_index: usize,
   pub data_type: SectionDataType,

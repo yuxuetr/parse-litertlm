@@ -1,12 +1,12 @@
 use std::fmt;
 
 use prost::Message as _;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::error::ParseError;
 
 /// Semantic kind of a stateful buffer declared in `ExecutorMetadataProto`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StateBufferType {
   Unspecified,
@@ -47,7 +47,7 @@ impl fmt::Display for StateBufferType {
 }
 
 /// Authoritative stateful buffer specification from `ExecutorMetadata.llm_executor_metadata`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StateBufferSpec {
   pub prefill_input_name: String,
   pub prefill_output_name: String,
@@ -64,7 +64,7 @@ pub struct StateBufferSpec {
 }
 
 /// Attention mask configuration from `ExecutorMetadata.llm_executor_metadata`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AttentionMaskSettingsInfo {
   #[serde(skip_serializing_if = "Option::is_none")]
   pub attention_mask_type: Option<String>,
@@ -75,7 +75,7 @@ pub struct AttentionMaskSettingsInfo {
 }
 
 /// Decoded `LlmExecutorMetadata` message.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LlmExecutorMetadataInfo {
   #[serde(skip_serializing_if = "Option::is_none")]
   pub max_history_size: Option<i32>,
@@ -85,7 +85,7 @@ pub struct LlmExecutorMetadataInfo {
 }
 
 /// Decoded `LlmNpuExecutorMetadata` message.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LlmNpuExecutorMetadataInfo {
   #[serde(skip_serializing_if = "Option::is_none")]
   pub enable_neon_for_npu_greedy_sampling: Option<bool>,
@@ -100,7 +100,7 @@ pub struct LlmNpuExecutorMetadataInfo {
 }
 
 /// Decoded `ExecutorMetadataProto` section payload.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExecutorMetadataInfo {
   pub section_index: usize,
   #[serde(skip_serializing_if = "Option::is_none")]
@@ -110,7 +110,7 @@ pub struct ExecutorMetadataInfo {
 }
 
 /// Token represented either as token ID sequence or literal string (`TokenUnion`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub enum TokenSpec {
   Ids(Vec<i32>),
@@ -127,14 +127,14 @@ impl fmt::Display for TokenSpec {
 }
 
 /// Prefix/suffix affixes for non-Jinja prompt templates.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PromptAffixesInfo {
   pub prefix: String,
   pub suffix: String,
 }
 
 /// Role-based prompt templates (`PromptTemplates`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PromptTemplatesInfo {
   #[serde(skip_serializing_if = "Option::is_none")]
   pub user: Option<PromptAffixesInfo>,
@@ -145,7 +145,7 @@ pub struct PromptTemplatesInfo {
 }
 
 /// Default sampling parameters (`SamplerParameters`).
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SamplerParamsInfo {
   pub sampler_type: String,
   pub k: i32,
@@ -158,7 +158,7 @@ pub struct SamplerParamsInfo {
 }
 
 /// Named response channel such as `<think>...</think>`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChannelInfo {
   pub channel_name: String,
   pub start: String,
@@ -168,7 +168,7 @@ pub struct ChannelInfo {
 }
 
 /// Tool/function call syntax configuration (`ToolCallConfig`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ToolCallConfigInfo {
   #[serde(skip_serializing_if = "Option::is_none")]
   pub fence_start: Option<String>,
@@ -186,7 +186,7 @@ pub struct ToolCallConfigInfo {
 
 /// Legacy tool-calling configuration embedded inside `LlmModelType` variants
 /// (`FunctionGemma`, `Gemma4`, `Qwen3`, `Qwen2p5`, `Lfm2`, `MiniCPM5`).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LegacyToolCallInfo {
   #[serde(skip_serializing_if = "Option::is_none")]
   pub code_fence_start: Option<String>,
@@ -230,7 +230,7 @@ impl LegacyToolCallInfo {
 }
 
 /// Vision preprocessor parameters extracted from `LlmModelType` (Gemma 3/3n/4, Qwen4, LFM2, FastVLM, GenericModel).
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct VisionPreprocessorInfo {
   #[serde(skip_serializing_if = "Option::is_none")]
   pub image_tensor_height: Option<i32>,
@@ -248,9 +248,9 @@ pub struct VisionPreprocessorInfo {
   pub temporal_patch_size: Option<i32>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub merge_patches: Option<bool>,
-  #[serde(skip_serializing_if = "Vec::is_empty")]
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub normalization_mean: Vec<f32>,
-  #[serde(skip_serializing_if = "Vec::is_empty")]
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub normalization_std: Vec<f32>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub normalization_rescale_factor: Option<f32>,
@@ -291,7 +291,7 @@ impl VisionPreprocessorInfo {
 }
 
 /// Audio preprocessor parameters extracted from `LlmModelType` (Gemma 3n/4, GenericModel).
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct AudioPreprocessorInfo {
   #[serde(skip_serializing_if = "Option::is_none")]
   pub skip_mel_spectrogram_extraction: Option<bool>,
@@ -373,7 +373,7 @@ impl AudioPreprocessorInfo {
 }
 
 /// Multimodal preprocessor configuration declared inside `LlmModelType`.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MultimodalPreprocessorInfo {
   #[serde(skip_serializing_if = "Option::is_none")]
   pub delimiter_regex: Option<String>,
@@ -384,7 +384,7 @@ pub struct MultimodalPreprocessorInfo {
 }
 
 /// Decoded `LlmMetadataProto` section payload.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LlmMetadataInfo {
   pub section_index: usize,
   #[serde(skip_serializing_if = "Option::is_none")]
@@ -395,15 +395,15 @@ pub struct LlmMetadataInfo {
   pub max_num_tokens: Option<i32>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub start_token: Option<TokenSpec>,
-  #[serde(skip_serializing_if = "Vec::is_empty")]
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub stop_tokens: Vec<TokenSpec>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub pad_token: Option<TokenSpec>,
-  #[serde(skip_serializing_if = "Vec::is_empty")]
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub suppress_tokens: Vec<i32>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub sampler_params: Option<SamplerParamsInfo>,
-  #[serde(skip_serializing_if = "Vec::is_empty")]
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub channels: Vec<ChannelInfo>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub prompt_templates: Option<PromptTemplatesInfo>,

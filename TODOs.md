@@ -46,7 +46,7 @@ Verified against `litert-lm-peek`, `litert-lm describe`, and raw protobuf bytes 
 - [x] **Task 26** *(DONE)*: Support multi-backend section selection in `arch` (`--section` / `--backend`) and surface unselected same-role variants
   - Add `--section` and `--backend` filters to `parse-litertlm arch` in `src/main.rs` (matching `inspect`, `dag`, and `dot`)
   - Prevent `find_model_by_role` in `src/arch.rs` from silently dropping additional GPU/NPU/CPU variants of the same `ComponentRole`, surfacing unselected variants in terminal and JSON output with unit tests
-- [ ] **Task 27**: Clean up unused `ParseError::SectionSha256Mismatch` and derive `serde::Deserialize` on public IR types
+- [x] **Task 27** *(DONE)*: Clean up unused `ParseError::SectionSha256Mismatch` and derive `serde::Deserialize` on public IR types
   - Remove the unconstructed `SectionSha256Mismatch` variant from `src/error.rs`
   - Derive `Deserialize` across `ContainerDag`, `ModelDag`, `SubgraphDag`, `ArchitectureReport`, and nested public IR structs (`src/dag.rs`, `src/arch.rs`, `src/container.rs`, `src/proto.rs`, `src/tokenizer.rs`, `src/hf_config.rs`) with JSON round-trip tests
 - [ ] **Task 28**: Stream CLI JSON output via `BufWriter` and eliminate full-DOM `serde_json::Value` allocation in `HF_Tokenizer_Zlib` decoding

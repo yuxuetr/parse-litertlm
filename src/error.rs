@@ -43,13 +43,6 @@ pub enum ParseError {
   #[error("section index {index} out of bounds (total sections: {count})")]
   SectionIndexOutOfBounds { index: usize, count: usize },
 
-  #[error("section {section_index} SHA-256 mismatch: expected {expected}, actual {actual}")]
-  SectionSha256Mismatch {
-    section_index: usize,
-    expected: String,
-    actual: String,
-  },
-
   #[error("invalid TFLite FlatBuffer{context}: {message}")]
   InvalidTfliteFlatbuffer { context: String, message: String },
 

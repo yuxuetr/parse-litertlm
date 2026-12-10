@@ -3,7 +3,7 @@ use std::io::Read as _;
 
 use flate2::read::ZlibDecoder;
 use prost::Message as _;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::error::ParseError;
@@ -12,7 +12,7 @@ use crate::error::ParseError;
 const MAX_TOKENIZER_JSON_BYTES: u64 = 128 * 1024 * 1024;
 
 /// Format of the bundled tokenizer section in a `.litertlm` container.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TokenizerFormat {
   HfTokenizerZlib,
@@ -20,7 +20,7 @@ pub enum TokenizerFormat {
 }
 
 /// One special, control, or added token entry extracted from a tokenizer.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TokenizerSpecialToken {
   pub id: usize,
   pub content: String,
@@ -28,7 +28,7 @@ pub struct TokenizerSpecialToken {
 }
 
 /// High-level pipeline stage types from a HuggingFace `tokenizer.json` or SentencePiece normalizer.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TokenizerPipelineInfo {
   #[serde(skip_serializing_if = "Option::is_none")]
   pub normalizer: Option<String>,
@@ -56,7 +56,7 @@ impl TokenizerPipelineInfo {
 }
 
 /// Structured summary decoded from `HF_Tokenizer_Zlib` or `SP_Tokenizer`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TokenizerInfo {
   pub section_index: usize,
   pub format: TokenizerFormat,
@@ -68,7 +68,7 @@ pub struct TokenizerInfo {
   pub base_vocab_size: usize,
   pub added_tokens_count: usize,
   pub special_tokens_count: usize,
-  #[serde(skip_serializing_if = "is_zero")]
+  #[serde(default, skip_serializing_if = "is_zero")]
   pub byte_tokens_count: usize,
   pub total_vocab_size: usize,
   #[serde(skip_serializing_if = "Option::is_none")]
@@ -84,11 +84,11 @@ pub struct TokenizerInfo {
   #[serde(skip_serializing_if = "Option::is_none")]
   pub pipeline: Option<TokenizerPipelineInfo>,
   /// Special, control, and added/user-defined token entries (distinguished by `kind`).
-  #[serde(skip_serializing_if = "Vec::is_empty")]
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub special_tokens: Vec<TokenizerSpecialToken>,
   /// Readable text resolved for numeric token IDs referenced in `LlmMetadataProto`
   /// (e.g., `start_token`, `stop_tokens`, `pad_token`, multimodal markers).
-  #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+  #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
   pub resolved_metadata_tokens: BTreeMap<i32, String>,
 }
 

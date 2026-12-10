@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::container::{FormatVersion, MetadataValue, SectionInfo, SectionSha256Check};
 use crate::proto::{ExecutorMetadataInfo, LlmMetadataInfo, StateBufferType};
@@ -20,7 +20,7 @@ pub struct ParseOptions {
 }
 
 /// Top-level 3-layer hierarchical DAG representation of a `.litertlm` container.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ContainerDag {
   pub format_version: FormatVersion,
   pub file_size: u64,
@@ -40,7 +40,7 @@ pub struct ContainerDag {
 }
 
 /// Container-level reference to a `TFLiteWeights` external weight section.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WeightSectionRef {
   pub section_index: usize,
   #[serde(skip_serializing_if = "Option::is_none")]
@@ -53,7 +53,7 @@ pub struct WeightSectionRef {
 }
 
 /// Decoded payload of a TFLite `Model.metadata` entry (e.g., `min_runtime_version`, MLIR/NPU metadata).
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "encoding", rename_all = "snake_case")]
 pub enum ModelMetadataValue {
   Text { value: String },
@@ -62,7 +62,7 @@ pub enum ModelMetadataValue {
 }
 
 /// Entry from TFLite `Model.metadata` table.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ModelMetadataEntry {
   pub name: String,
   pub buffer_index: u32,
@@ -72,7 +72,7 @@ pub struct ModelMetadataEntry {
 }
 
 /// Layer-2 DAG representation of a single `TFLiteModel` section (or standalone `.tflite`).
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ModelDag {
   #[serde(skip_serializing_if = "Option::is_none")]
   pub section_index: Option<usize>,
@@ -83,20 +83,20 @@ pub struct ModelDag {
   pub tflite_version: u32,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub description: Option<String>,
-  #[serde(skip_serializing_if = "Vec::is_empty")]
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub metadata: Vec<ModelMetadataEntry>,
   pub signatures: Vec<SignatureInfo>,
   pub external_buffer_groups: Vec<ExternalBufferGroupInfo>,
   pub operator_histogram: BTreeMap<String, usize>,
   pub weight_summary: WeightSummary,
-  #[serde(skip_serializing_if = "Vec::is_empty")]
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub state_feedback_edges: Vec<StateFeedbackEdge>,
   pub subgraph_call_edges: Vec<SubgraphCallEdge>,
   pub subgraphs: Vec<SubgraphDag>,
 }
 
 /// Binding of a stateful buffer to input/output tensor indices of a specific `SignatureDef`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StateSignatureBinding {
   pub signature_key: String,
   pub subgraph_index: usize,
@@ -112,7 +112,7 @@ pub struct StateSignatureBinding {
 ///
 /// Captures how recurrent/KV-cache state tensors flow from `prefill` output into `decode` input
 /// and loop across autoregressive decode steps (`decode` output -> next `decode` input).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StateFeedbackEdge {
   pub name: String,
   pub state_type: StateBufferType,
@@ -124,14 +124,14 @@ pub struct StateFeedbackEdge {
   pub maximum_sequence_length: Option<i32>,
   /// `true` only when every bound signature entry resolves both input and output endpoints.
   pub complete: bool,
-  #[serde(skip_serializing_if = "Vec::is_empty")]
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub prefill_bindings: Vec<StateSignatureBinding>,
-  #[serde(skip_serializing_if = "Vec::is_empty")]
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub decode_bindings: Vec<StateSignatureBinding>,
 }
 
 /// Named entry point exposed by a TFLite `SignatureDef`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SignatureInfo {
   pub signature_key: String,
   pub subgraph_index: usize,
@@ -140,14 +140,14 @@ pub struct SignatureInfo {
 }
 
 /// Alias-to-tensor mapping inside a `SignatureDef`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SignaturePort {
   pub name: String,
   pub tensor_index: usize,
 }
 
 /// External weight group entry from TFLite v3d `Model.external_buffer_groups`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExternalBufferGroupInfo {
   pub index: usize,
   pub name: String,
@@ -159,7 +159,7 @@ pub struct ExternalBufferGroupInfo {
 /// `(offset, size)` for v3c appended, `(group_index, offset, length)` for v3d external)
 /// so shared buffers referenced by multiple signatures (e.g. `prefill_128` / `prefill_1024` / `decode`)
 /// are not double-counted.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WeightSummary {
   pub inline_unique_buffers: usize,
   pub inline_tensor_refs: usize,
@@ -174,7 +174,7 @@ pub struct WeightSummary {
 }
 
 /// Cross-subgraph call relationship (composite decomposition or control flow).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SubgraphCallEdge {
   pub caller_subgraph: usize,
   pub caller_op_index: usize,
@@ -186,7 +186,7 @@ pub struct SubgraphCallEdge {
 }
 
 /// Semantic kind of a cross-subgraph reference on an operator.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SubgraphCallKind {
   CompositeDecomposition,
@@ -205,14 +205,14 @@ pub enum SubgraphCallKind {
 }
 
 /// Reference from an operator to another subgraph within the same model.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SubgraphRef {
   pub kind: SubgraphCallKind,
   pub subgraph_index: usize,
 }
 
 /// Layer-3 tensor/operator dataflow DAG for a single TFLite `SubGraph`.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SubgraphDag {
   pub index: usize,
   #[serde(skip_serializing_if = "Option::is_none")]
@@ -226,7 +226,7 @@ pub struct SubgraphDag {
 }
 
 /// High-level semantic classification of a tensor inside a subgraph.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TensorRole {
   GraphInput,
@@ -238,7 +238,7 @@ pub enum TensorRole {
 }
 
 /// Where a constant tensor's raw bytes reside.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum TensorStorage {
   None,
@@ -278,14 +278,14 @@ impl TensorStorage {
 }
 
 /// Quantization metadata attached to a tensor (affine, min/max, blockwise, multi-axis, or custom).
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct QuantizationInfo {
   pub quantized_dimension: i32,
   pub scale_count: usize,
   pub zero_point_count: usize,
-  #[serde(skip_serializing_if = "is_zero_usize")]
+  #[serde(default, skip_serializing_if = "is_zero_usize")]
   pub min_count: usize,
-  #[serde(skip_serializing_if = "is_zero_usize")]
+  #[serde(default, skip_serializing_if = "is_zero_usize")]
   pub max_count: usize,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub scalar_scale: Option<f32>,
@@ -312,7 +312,7 @@ fn is_zero_usize(v: &usize) -> bool {
 }
 
 /// Per-dimension format metadata inside TFLite `SparsityParameters`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DimensionMetadataInfo {
   pub format: String,
   pub dense_size: i32,
@@ -321,16 +321,16 @@ pub struct DimensionMetadataInfo {
 }
 
 /// Sparse tensor storage parameters from TFLite `Tensor.sparsity`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SparsityInfo {
   pub traversal_order: Vec<i32>,
-  #[serde(skip_serializing_if = "Vec::is_empty")]
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub block_map: Vec<i32>,
   pub dim_metadata: Vec<DimensionMetadataInfo>,
 }
 
 /// Nested element type descriptor from TFLite `Tensor.variant_tensors`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VariantSubTypeInfo {
   pub shape: Vec<i32>,
   pub dtype: String,
@@ -339,7 +339,7 @@ pub struct VariantSubTypeInfo {
 
 /// Decoded value of a tiny inline control/shape/scalar constant (`<= 16` elements, `<= 64` bytes).
 /// Large model weights are never decoded into this field.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "dtype", content = "values", rename_all = "snake_case")]
 pub enum SmallConstantValue {
   Int32(Vec<i32>),
@@ -352,14 +352,14 @@ pub enum SmallConstantValue {
 }
 
 /// Extended quantization details union (`BlockwiseQuantization`, `MultiAxisQuantization`, custom).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum QuantizationDetailsInfo {
   Blockwise {
     scales_tensor: i32,
     zero_points_tensor: i32,
     block_size: i32,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     block_shape: Vec<i32>,
   },
   MultiAxis {
@@ -374,7 +374,7 @@ pub enum QuantizationDetailsInfo {
 }
 
 /// A tensor node inside a `SubGraph`.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TensorNode {
   pub index: usize,
   #[serde(skip_serializing_if = "Option::is_none")]
@@ -395,7 +395,7 @@ pub struct TensorNode {
   pub quantization: Option<QuantizationInfo>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub sparsity: Option<SparsityInfo>,
-  #[serde(skip_serializing_if = "Vec::is_empty")]
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub variant_tensors: Vec<VariantSubTypeInfo>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub inline_value: Option<SmallConstantValue>,
@@ -405,7 +405,7 @@ pub struct TensorNode {
 }
 
 /// Metadata extracted from `StableHLOCompositeOptions` (`builtin_options_2`).
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CompositeInfo {
   pub name: String,
   pub version: i32,
@@ -415,7 +415,7 @@ pub struct CompositeInfo {
 }
 
 /// Decoded custom/composite options payload (FlexBuffers JSON or raw hex preview fallback).
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "encoding", rename_all = "snake_case")]
 pub enum DecodedCustomOptions {
   Flexbuffers { value: serde_json::Value },
@@ -423,7 +423,7 @@ pub enum DecodedCustomOptions {
 }
 
 /// An operator node inside a `SubGraph`.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct OperatorNode {
   pub index: usize,
   pub opcode_index: u32,
@@ -437,9 +437,9 @@ pub struct OperatorNode {
   pub inputs: Vec<Option<usize>>,
   /// Positional output tensor indices; `None` represents `-1`.
   pub outputs: Vec<Option<usize>>,
-  #[serde(skip_serializing_if = "Vec::is_empty")]
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub intermediates: Vec<usize>,
-  #[serde(skip_serializing_if = "Vec::is_empty")]
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub mutating_variable_inputs: Vec<bool>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub composite: Option<CompositeInfo>,
@@ -449,12 +449,12 @@ pub struct OperatorNode {
   pub builtin_options: Option<serde_json::Value>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub custom_options: Option<DecodedCustomOptions>,
-  #[serde(skip_serializing_if = "Vec::is_empty")]
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub subgraph_refs: Vec<SubgraphRef>,
 }
 
 /// Endpoint of a directed dataflow edge inside a subgraph.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum EdgeEndpoint {
   GraphInput,
@@ -464,7 +464,7 @@ pub enum EdgeEndpoint {
 }
 
 /// Directed tensor edge connecting producer to consumer inside a subgraph.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DataflowEdge {
   pub tensor_index: usize,
   pub from: EdgeEndpoint,

@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::container::{FormatVersion, MetadataValue, SectionDataType, SectionInfo};
 use crate::dag::{
@@ -26,7 +26,7 @@ pub struct ArchOptions {
 
 /// A `TFLiteModel` section in the container that was not selected for deep architecture recovery
 /// (for example, an additional backend variant sharing the same [`ComponentRole`]).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UnselectedComponentVariant {
   pub role: ComponentRole,
   #[serde(skip_serializing_if = "Option::is_none")]
@@ -38,7 +38,7 @@ pub struct UnselectedComponentVariant {
 }
 
 /// Top-level Level-4 semantic architecture report recovered from a `.litertlm` container.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ArchitectureReport {
   pub format_version: FormatVersion,
   pub file_size: u64,
@@ -47,7 +47,7 @@ pub struct ArchitectureReport {
   #[serde(skip_serializing_if = "Option::is_none")]
   pub tokenizer: Option<TokenizerInfo>,
   pub pipeline: SystemPipeline,
-  #[serde(skip_serializing_if = "Vec::is_empty")]
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub unselected_variants: Vec<UnselectedComponentVariant>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub language_model: Option<LanguageModelArch>,
@@ -61,7 +61,7 @@ pub struct ArchitectureReport {
 }
 
 /// Concise LLM metadata excerpt relevant to architecture visualization.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ArchLlmMetadataSummary {
   #[serde(skip_serializing_if = "Option::is_none")]
   pub model_type: Option<String>,
@@ -69,7 +69,7 @@ pub struct ArchLlmMetadataSummary {
   pub max_num_tokens: Option<i32>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub start_token: Option<TokenSpec>,
-  #[serde(skip_serializing_if = "Vec::is_empty")]
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub stop_tokens: Vec<TokenSpec>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub pad_token: Option<TokenSpec>,
@@ -81,7 +81,7 @@ pub struct ArchLlmMetadataSummary {
   pub supports_function_calling: Option<bool>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub min_runtime_version: Option<String>,
-  #[serde(skip_serializing_if = "Vec::is_empty")]
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub channels: Vec<ChannelInfo>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub prompt_templates: Option<PromptTemplatesInfo>,
@@ -94,15 +94,15 @@ pub struct ArchLlmMetadataSummary {
 }
 
 /// Level-1 multi-model system pipeline inside a `.litertlm` container.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SystemPipeline {
   pub components: Vec<ComponentSummary>,
-  #[serde(skip_serializing_if = "Vec::is_empty")]
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub edges: Vec<PipelineEdge>,
 }
 
 /// Semantic role of a `TFLiteModel` section within the container.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ComponentRole {
   LanguageModel,
@@ -141,7 +141,7 @@ impl ComponentRole {
 }
 
 /// Summary of a single `TFLiteModel` component in the Level-1 system pipeline.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ComponentSummary {
   #[serde(skip_serializing_if = "Option::is_none")]
   pub section_index: Option<usize>,
@@ -154,14 +154,14 @@ pub struct ComponentSummary {
   pub weight_bytes: u64,
   pub estimated_params: u64,
   pub quantization_buckets: Vec<QuantBucket>,
-  #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+  #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
   pub section_attributes: BTreeMap<String, MetadataValue>,
-  #[serde(skip_serializing_if = "Vec::is_empty")]
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub metadata: Vec<ModelMetadataEntry>,
 }
 
 /// Inferred dataflow connection between two container model components.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PipelineEdge {
   pub from_component: String,
   pub to_component: String,
@@ -172,7 +172,7 @@ pub struct PipelineEdge {
 }
 
 /// Aggregated physical storage and logical parameter count for one `(dtype, scheme)` bucket.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QuantBucket {
   pub dtype: String,
   pub scheme: String,
@@ -182,14 +182,14 @@ pub struct QuantBucket {
 }
 
 /// Model-wide deduplicated quantization and parameter accounting.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QuantizationSummary {
   pub total_unique_weight_bytes: u64,
   pub total_estimated_params: u64,
   pub quant_scale_bytes: u64,
-  #[serde(skip_serializing_if = "is_zero_usize")]
+  #[serde(default, skip_serializing_if = "is_zero_usize")]
   pub sparse_tensors: usize,
-  #[serde(skip_serializing_if = "Vec::is_empty")]
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub quantized_bias_types: Vec<String>,
   pub buckets: Vec<QuantBucket>,
 }
@@ -199,7 +199,7 @@ fn is_zero_usize(v: &usize) -> bool {
 }
 
 /// Recovered backbone architecture of the primary language model (`tf_lite_prefill_decode`).
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LanguageModelArch {
   #[serde(skip_serializing_if = "Option::is_none")]
   pub section_index: Option<usize>,
@@ -215,12 +215,12 @@ pub struct LanguageModelArch {
   pub layers: Vec<TransformerLayerArch>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub head: Option<LmHeadInfo>,
-  #[serde(skip_serializing_if = "Vec::is_empty")]
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub special_operators: Vec<SpecialOperatorSummary>,
 }
 
 /// Core architectural dimensions derived directly from binary tensor shapes and op attributes.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelDimensions {
   #[serde(skip_serializing_if = "Option::is_none")]
   pub vocab_size: Option<usize>,
@@ -229,20 +229,20 @@ pub struct ModelDimensions {
   pub num_layers: usize,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub max_context_length: Option<usize>,
-  #[serde(skip_serializing_if = "Vec::is_empty")]
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub attention_heads: Vec<usize>,
-  #[serde(skip_serializing_if = "Vec::is_empty")]
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub kv_heads: Vec<usize>,
-  #[serde(skip_serializing_if = "Vec::is_empty")]
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub head_dims: Vec<usize>,
-  #[serde(skip_serializing_if = "Vec::is_empty")]
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub intermediate_sizes: Vec<usize>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub tie_word_embeddings_detected: Option<bool>,
 }
 
 /// Topology of the main residual highway running through the decoder layers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ResidualStreamKind {
   Standard,
@@ -250,7 +250,7 @@ pub enum ResidualStreamKind {
 }
 
 /// Recovered residual stream metadata.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ResidualStreamInfo {
   pub kind: ResidualStreamKind,
   pub num_streams: usize,
@@ -261,7 +261,7 @@ pub struct ResidualStreamInfo {
 }
 
 /// Where token embeddings are looked up.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EmbeddingSource {
   Inline,
@@ -270,7 +270,7 @@ pub enum EmbeddingSource {
 }
 
 /// Input stem before the first decoder layer (embedding lookup, RoPE precompute, stream expansion).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StemInfo {
   pub embedding_source: EmbeddingSource,
   #[serde(skip_serializing_if = "Option::is_none")]
@@ -281,7 +281,7 @@ pub struct StemInfo {
 }
 
 /// Compact run-length summary of contiguous layers sharing the same structural signature.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LayerScheduleRun {
   pub count: usize,
   pub pattern_tag: String,
@@ -290,7 +290,7 @@ pub struct LayerScheduleRun {
 }
 
 /// Recovered structure of one Transformer decoder layer (plus any inter-layer injection after it).
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TransformerLayerArch {
   pub layer_index: usize,
   /// Half-open operator index range `[start, end)` on `canonical_subgraph`.
@@ -299,16 +299,16 @@ pub struct TransformerLayerArch {
   pub mixer: MixerBlock,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub ffn: Option<FfnBlock>,
-  #[serde(skip_serializing_if = "Vec::is_empty")]
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub post_layer_injections: Vec<InterLayerBlock>,
   pub weight_bytes: u64,
   pub estimated_params: u64,
-  #[serde(skip_serializing_if = "Vec::is_empty")]
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub weight_quant_schemes: Vec<String>,
 }
 
 /// Normalization primitive family.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NormKind {
   RmsNorm,
@@ -316,7 +316,7 @@ pub enum NormKind {
 }
 
 /// Position of a normalization op relative to its sub-block.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NormPlacement {
   Pre,
@@ -327,7 +327,7 @@ pub enum NormPlacement {
 }
 
 /// Recovered normalization op detail.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NormInfo {
   pub kind: NormKind,
   #[serde(skip_serializing_if = "Option::is_none")]
@@ -336,7 +336,7 @@ pub struct NormInfo {
 }
 
 /// Linear projection weight summary inside a sub-block.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectionInfo {
   pub role: String,
   pub weight_shape: Vec<i32>,
@@ -345,7 +345,7 @@ pub struct ProjectionInfo {
 }
 
 /// Rotary position embedding details recovered from composites or unfused ops.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RopeInfo {
   pub fused: bool,
   #[serde(skip_serializing_if = "Option::is_none")]
@@ -357,7 +357,7 @@ pub struct RopeInfo {
 }
 
 /// KV cache metadata for an attention mixer block.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KvCacheInfo {
   pub state_type: StateBufferType,
   #[serde(skip_serializing_if = "Option::is_none")]
@@ -379,7 +379,7 @@ pub struct KvCacheInfo {
 }
 
 /// Sparse-attention block indexer details (e.g., Qwen4 QSA `odml.qsa_indexer_update`).
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct QsaIndexerInfo {
   #[serde(skip_serializing_if = "Option::is_none")]
   pub num_heads: Option<usize>,
@@ -393,12 +393,12 @@ pub struct QsaIndexerInfo {
   pub compress_ratio: Option<i64>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub scale: Option<f64>,
-  #[serde(skip_serializing_if = "Vec::is_empty")]
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub ring_state_names: Vec<String>,
 }
 
 /// Gated DeltaNet linear-attention block details (e.g., Qwen4).
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GatedDeltaInfo {
   #[serde(skip_serializing_if = "Option::is_none")]
   pub conv_kernel: Option<i64>,
@@ -410,18 +410,18 @@ pub struct GatedDeltaInfo {
   pub num_v_heads: Option<usize>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub head_dim: Option<usize>,
-  #[serde(skip_serializing_if = "Vec::is_empty")]
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub state_shape: Vec<i32>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub output_gate_type: Option<String>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub state_dtype: Option<String>,
-  #[serde(skip_serializing_if = "Vec::is_empty")]
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub state_names: Vec<String>,
 }
 
 /// Semantic family of a layer's token mixer sub-block.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MixerKind {
   FullAttention,
@@ -433,7 +433,7 @@ pub enum MixerKind {
 }
 
 /// Recovered token mixer sub-block inside a Transformer layer.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MixerBlock {
   pub kind: MixerKind,
   pub op_range: (usize, usize),
@@ -448,7 +448,7 @@ pub struct MixerBlock {
   pub output_gate: bool,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub attention_scale: Option<f64>,
-  #[serde(skip_serializing_if = "Vec::is_empty")]
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub norms: Vec<NormInfo>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub rope: Option<RopeInfo>,
@@ -458,14 +458,14 @@ pub struct MixerBlock {
   pub sparse_indexer: Option<QsaIndexerInfo>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub gated_delta: Option<GatedDeltaInfo>,
-  #[serde(skip_serializing_if = "Vec::is_empty")]
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub projections: Vec<ProjectionInfo>,
-  #[serde(skip_serializing_if = "Vec::is_empty")]
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub composite_ops: Vec<String>,
 }
 
 /// Semantic family of a layer's channel mixer (FFN / MoE) sub-block.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FfnKind {
   SwiGlu,
@@ -477,7 +477,7 @@ pub enum FfnKind {
 }
 
 /// Shared expert branch attached alongside routed MoE experts.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SharedExpertInfo {
   #[serde(skip_serializing_if = "Option::is_none")]
   pub intermediate_size: Option<usize>,
@@ -485,7 +485,7 @@ pub struct SharedExpertInfo {
 }
 
 /// Mixture-of-Experts configuration recovered from `CUSTOM:moe` and surrounding routing ops.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MoeInfo {
   #[serde(skip_serializing_if = "Option::is_none")]
   pub num_experts: Option<usize>,
@@ -506,7 +506,7 @@ pub struct MoeInfo {
 }
 
 /// Recovered FFN / MoE sub-block inside a Transformer layer.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FfnBlock {
   pub kind: FfnKind,
   pub op_range: (usize, usize),
@@ -515,18 +515,18 @@ pub struct FfnBlock {
   pub intermediate_size: Option<usize>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub gelu_approximate: Option<bool>,
-  #[serde(skip_serializing_if = "Vec::is_empty")]
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub norms: Vec<NormInfo>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub moe: Option<MoeInfo>,
-  #[serde(skip_serializing_if = "Vec::is_empty")]
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub projections: Vec<ProjectionInfo>,
-  #[serde(skip_serializing_if = "Vec::is_empty")]
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub composite_ops: Vec<String>,
 }
 
 /// Kind of special residual injection block placed between Transformer layers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum InterLayerKind {
   PleInjection,
@@ -534,7 +534,7 @@ pub enum InterLayerKind {
 }
 
 /// Recovered inter-layer residual block (e.g., Qwen4 PLE 3-conv injection after Layer 0).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InterLayerBlock {
   pub kind: InterLayerKind,
   pub op_range: (usize, usize),
@@ -543,16 +543,16 @@ pub struct InterLayerBlock {
   pub conv_steps: usize,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub conv_kernel: Option<i64>,
-  #[serde(skip_serializing_if = "Vec::is_empty")]
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub state_names: Vec<String>,
-  #[serde(skip_serializing_if = "Vec::is_empty")]
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub composite_ops: Vec<String>,
   pub weight_bytes: u64,
   pub estimated_params: u64,
 }
 
 /// Final normalization + LM output projection head.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LmHeadInfo {
   pub op_range: (usize, usize),
   #[serde(skip_serializing_if = "Option::is_none")]
@@ -567,7 +567,7 @@ pub struct LmHeadInfo {
 }
 
 /// Summary of each distinct `STABLEHLO_COMPOSITE` or `CUSTOM` operator family in the model.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SpecialOperatorSummary {
   pub name: String,
   pub kind: String,
@@ -580,7 +580,7 @@ pub struct SpecialOperatorSummary {
 }
 
 /// Recovered structure of a bundled Vision Encoder (`tf_lite_vision_encoder` + optional adapter).
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct VisionEncoderArch {
   #[serde(skip_serializing_if = "Option::is_none")]
   pub section_index: Option<usize>,
@@ -615,7 +615,7 @@ pub struct VisionEncoderArch {
 }
 
 /// Recovered single layer inside a Vision Transformer encoder.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VisionLayerArch {
   pub layer_index: usize,
   pub op_range: (usize, usize),
@@ -625,7 +625,7 @@ pub struct VisionLayerArch {
 }
 
 /// Recovered structure of a bundled Per-Layer Embedder (`tf_lite_per_layer_embedder`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PerLayerEmbedderArch {
   #[serde(skip_serializing_if = "Option::is_none")]
   pub section_index: Option<usize>,
@@ -5062,7 +5062,7 @@ mod tests {
     };
 
     let report = analyze_architecture(&dag);
-    let lm = report.language_model.expect("language model");
+    let lm = report.language_model.as_ref().expect("language model");
     assert_eq!(lm.dimensions.num_layers, 3);
     assert_eq!(lm.dimensions.hidden_size, Some(256));
     assert_eq!(lm.dimensions.vocab_size, Some(32000));
@@ -5125,6 +5125,10 @@ mod tests {
 
     // Verify blockwise scale tensors were accounted under `quant_scale_bytes` and NOT double-counted as params.
     assert_eq!(report.quantization_summary.quant_scale_bytes, 3 * 8192);
+    let json = serde_json::to_string(&report).expect("serialize gemma report");
+    let decoded: ArchitectureReport =
+      serde_json::from_str(&json).expect("deserialize gemma report");
+    assert_eq!(decoded, report);
   }
 
   /// Synthetic Qwen4-style multi-stream hyper-connection (4 streams) + GatedDeltaNet + MoE + PLE
@@ -5878,7 +5882,7 @@ mod tests {
     };
 
     let report = analyze_standalone_model(&model);
-    let lm = report.language_model.expect("lm");
+    let lm = report.language_model.as_ref().expect("lm");
     assert_eq!(
       lm.residual_stream.kind,
       ResidualStreamKind::MultiStreamHyperConnection
@@ -5923,6 +5927,10 @@ mod tests {
         .and_then(|i| i.block_topk),
       Some(512)
     );
+    let json = serde_json::to_string(&report).expect("serialize multistream report");
+    let decoded: ArchitectureReport =
+      serde_json::from_str(&json).expect("deserialize multistream report");
+    assert_eq!(decoded, report);
   }
 
   /// Helper to build a synthetic 2-layer Vision Transformer `ModelDag` for testing
@@ -7084,9 +7092,13 @@ mod tests {
     let standalone_report = analyze_standalone_model(&standalone_vit);
     let s_vis = standalone_report
       .vision_encoder
+      .as_ref()
       .expect("standalone vision encoder");
     assert_eq!(s_vis.num_layers, 2);
     assert_eq!(s_vis.mlp_activation.as_deref(), Some("gelu(exact)"));
+    let json = serde_json::to_string(&standalone_report).expect("serialize vit report");
+    let decoded: ArchitectureReport = serde_json::from_str(&json).expect("deserialize vit report");
+    assert_eq!(decoded, standalone_report);
   }
 
   fn build_minimal_lm_variant(

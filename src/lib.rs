@@ -320,4 +320,291 @@ mod tests {
     assert!(!is_standalone_tflite(b"TFL3"));
     assert!(!is_standalone_tflite(b""));
   }
+
+  #[test]
+  fn roundtrips_container_dag_and_architecture_report_json() {
+    use std::collections::BTreeMap;
+
+    let mut sys_meta = BTreeMap::new();
+    sys_meta.insert(
+      "author".to_owned(),
+      MetadataValue::String("parse-litertlm".to_owned()),
+    );
+    sys_meta.insert(
+      "timestamp".to_owned(),
+      MetadataValue::UInt64(10_000_000_000),
+    );
+    sys_meta.insert("offset".to_owned(), MetadataValue::Int64(-42_000_000_000));
+    sys_meta.insert("scale".to_owned(), MetadataValue::Double(0.123_456_789_012));
+    sys_meta.insert("verified".to_owned(), MetadataValue::Bool(true));
+    sys_meta.insert("custom".to_owned(), MetadataValue::Unknown { type_tag: 99 });
+
+    let dag = ContainerDag {
+      format_version: FormatVersion {
+        major: 1,
+        minor: 9,
+        patch: 0,
+      },
+      file_size: 4096,
+      header_end_offset: 256,
+      system_metadata: sys_meta,
+      sections: vec![SectionInfo {
+        index: 0,
+        data_type: SectionDataType::TFLiteModel,
+        data_type_code: 3,
+        begin_offset: 256,
+        end_offset: 4096,
+        size_bytes: 3840,
+        model_type: Some("tf_lite_prefill_decode".to_owned()),
+        backend_constraint: Some("gpu".to_owned()),
+        sha256: None,
+        attributes: BTreeMap::new(),
+      }],
+      weight_sections: vec![WeightSectionRef {
+        section_index: 1,
+        model_type: Some("tf_lite_prefill_decode".to_owned()),
+        backend_constraint: Some("gpu".to_owned()),
+        begin_offset: 4096,
+        end_offset: 8192,
+        size_bytes: 4096,
+      }],
+      llm_metadata: Some(LlmMetadataInfo {
+        section_index: 2,
+        model_type: Some("qwen4".to_owned()),
+        multimodal: Some(MultimodalPreprocessorInfo {
+          delimiter_regex: None,
+          vision: Some(VisionPreprocessorInfo {
+            patch_width: Some(16),
+            patch_height: Some(16),
+            temporal_patch_size: Some(2),
+            ..Default::default()
+          }),
+          audio: None,
+        }),
+        max_num_tokens: Some(32_768),
+        start_token: Some(TokenSpec::Ids(vec![151_644])),
+        stop_tokens: Vec::new(),
+        pad_token: None,
+        suppress_tokens: Vec::new(),
+        sampler_params: Some(SamplerParamsInfo {
+          sampler_type: "TOP_P".to_owned(),
+          k: 20,
+          p: 0.95,
+          temperature: 1.0,
+          seed: None,
+          backend: "CPU".to_owned(),
+          compute_exact_log_probs: false,
+        }),
+        channels: Vec::new(),
+        prompt_templates: None,
+        jinja_prompt_template: None,
+        supports_thinking: Some(true),
+        supports_function_calling: Some(true),
+        kv_cache_init_value: None,
+        min_runtime_version: Some("0.21.0".to_owned()),
+        tool_call_config: None,
+        legacy_tool_call: None,
+      }),
+      executor_metadata: Some(ExecutorMetadataInfo {
+        section_index: 3,
+        llm_executor: Some(LlmExecutorMetadataInfo {
+          max_history_size: Some(32_768),
+          state_buffers: vec![StateBufferSpec {
+            prefill_input_name: "kv_cache_k_0".to_owned(),
+            prefill_output_name: "kv_cache_k_0".to_owned(),
+            decode_input_name: "kv_cache_k_0".to_owned(),
+            decode_output_name: "kv_cache_k_0".to_owned(),
+            policy: "UPDATE_IN_PLACE".to_owned(),
+            state_type: StateBufferType::GlobalKeyCache,
+            sequence_axis: Some(1),
+            minimum_sequence_length: None,
+            maximum_sequence_length: Some(32_768),
+          }],
+          attention_mask_settings: Some(AttentionMaskSettingsInfo {
+            attention_mask_type: Some("CAUSAL".to_owned()),
+            local_attention_mask_type: None,
+            sliding_window_size: None,
+          }),
+        }),
+        llm_npu_executor: None,
+      }),
+      tokenizer: Some(TokenizerInfo {
+        section_index: 4,
+        format: TokenizerFormat::HfTokenizerZlib,
+        raw_section_bytes: 512,
+        uncompressed_bytes: Some(2048),
+        model_type: Some("BPE".to_owned()),
+        base_vocab_size: 1000,
+        added_tokens_count: 2,
+        special_tokens_count: 1,
+        byte_tokens_count: 0,
+        total_vocab_size: 1002,
+        byte_fallback: Some(false),
+        unk_token: None,
+        bos_token: None,
+        eos_token: None,
+        pad_token: None,
+        pipeline: None,
+        special_tokens: Vec::new(),
+        resolved_metadata_tokens: BTreeMap::new(),
+      }),
+      sha256_checks: Some(vec![SectionSha256Check {
+        section_index: 0,
+        data_type: SectionDataType::TFLiteModel,
+        result: Sha256CheckStatus::Verified,
+      }]),
+      models: vec![ModelDag {
+        section_index: Some(0),
+        model_type: Some("tf_lite_prefill_decode".to_owned()),
+        backend_constraint: Some("gpu".to_owned()),
+        tflite_version: 3,
+        description: None,
+        metadata: Vec::new(),
+        signatures: Vec::new(),
+        external_buffer_groups: Vec::new(),
+        operator_histogram: BTreeMap::new(),
+        weight_summary: WeightSummary::default(),
+        state_feedback_edges: Vec::new(),
+        subgraph_call_edges: Vec::new(),
+        subgraphs: vec![SubgraphDag {
+          index: 0,
+          name: Some("decode".to_owned()),
+          signature_keys: vec!["decode".to_owned()],
+          inputs: vec![0],
+          outputs: vec![1],
+          tensors: vec![
+            TensorNode {
+              index: 0,
+              name: Some("in".to_owned()),
+              dtype: "FLOAT32".to_owned(),
+              shape: vec![1, 4],
+              shape_signature: None,
+              has_rank: true,
+              is_variable: false,
+              is_graph_input: true,
+              is_graph_output: false,
+              role: TensorRole::GraphInput,
+              state_type: None,
+              storage: TensorStorage::None,
+              quantization: Some(QuantizationInfo {
+                quantized_dimension: 0,
+                scale_count: 1,
+                zero_point_count: 1,
+                min_count: 0,
+                max_count: 0,
+                scalar_scale: Some(0.5),
+                scalar_zero_point: Some(0),
+                scalar_min: None,
+                scalar_max: None,
+                scales: None,
+                zero_points: None,
+                mins: None,
+                maxes: None,
+                details: Some(QuantizationDetailsInfo::Blockwise {
+                  scales_tensor: 2,
+                  zero_points_tensor: -1,
+                  block_size: 32,
+                  block_shape: Vec::new(),
+                }),
+              }),
+              sparsity: None,
+              variant_tensors: Vec::new(),
+              inline_value: Some(SmallConstantValue::Float32(vec![1.0, 2.0])),
+              producer_op: None,
+              consumer_ops: vec![0],
+            },
+            TensorNode {
+              index: 1,
+              name: Some("out".to_owned()),
+              dtype: "FLOAT32".to_owned(),
+              shape: vec![1, 4],
+              shape_signature: None,
+              has_rank: true,
+              is_variable: false,
+              is_graph_input: false,
+              is_graph_output: true,
+              role: TensorRole::GraphOutput,
+              state_type: None,
+              storage: TensorStorage::ExternalBuffer {
+                id: 7,
+                group_index: 0,
+                group_name: Some("weights".to_owned()),
+                offset: 64,
+                length: 128,
+                packing: None,
+              },
+              quantization: None,
+              sparsity: None,
+              variant_tensors: Vec::new(),
+              inline_value: None,
+              producer_op: Some(0),
+              consumer_ops: Vec::new(),
+            },
+          ],
+          operators: vec![OperatorNode {
+            index: 0,
+            opcode_index: 0,
+            op_name: "ADD".to_owned(),
+            display_name: "ADD".to_owned(),
+            builtin_code: 0,
+            custom_code: None,
+            version: 1,
+            inputs: vec![Some(0), None],
+            outputs: vec![Some(1)],
+            intermediates: Vec::new(),
+            mutating_variable_inputs: Vec::new(),
+            composite: None,
+            builtin_options_type: None,
+            builtin_options: None,
+            custom_options: None,
+            subgraph_refs: Vec::new(),
+          }],
+          edges: vec![DataflowEdge {
+            tensor_index: 0,
+            from: EdgeEndpoint::GraphInput,
+            to: EdgeEndpoint::Operator {
+              op_index: 0,
+              slot: 0,
+            },
+            is_constant: false,
+            is_state: false,
+          }],
+        }],
+      }],
+    };
+
+    let dag_json = serde_json::to_string(&dag).expect("serialize ContainerDag");
+    let dag_roundtrip: ContainerDag =
+      serde_json::from_str(&dag_json).expect("deserialize ContainerDag");
+    assert_eq!(dag_roundtrip, dag);
+
+    let mut report = analyze_architecture(&dag);
+    report.unselected_variants.push(UnselectedComponentVariant {
+      role: ComponentRole::LanguageModel,
+      section_index: Some(5),
+      model_type: Some("tf_lite_prefill_decode".to_owned()),
+      backend_constraint: Some("npu".to_owned()),
+    });
+    report.config_reconciliation = Some(ConfigReconciliation {
+      config_path: "config.json".to_owned(),
+      architectures: Vec::new(),
+      model_type: Some("qwen4".to_owned()),
+      matches: 1,
+      divergences: 0,
+      config_only: 0,
+      binary_only: 0,
+      items: vec![ReconciliationItem {
+        field: "text.hidden_size".to_owned(),
+        status: ReconciliationStatus::Match,
+        binary_value: Some("2048".to_owned()),
+        config_value: Some("2048".to_owned()),
+        note: None,
+      }],
+    });
+
+    let report_json = serde_json::to_string(&report).expect("serialize ArchitectureReport");
+    let report_roundtrip: ArchitectureReport =
+      serde_json::from_str(&report_json).expect("deserialize ArchitectureReport");
+    assert_eq!(report_roundtrip, report);
+  }
 }
