@@ -40,7 +40,7 @@ Verified against `litert-lm-peek`, `litert-lm describe`, and raw protobuf bytes 
 
 ## v0.5: Engineering Hardening, Multi-Backend Support & Performance
 
-- [ ] **Task 25**: Fix CI workflow gates and tag-triggered release automation in `.github/workflows/build.yml`
+- [x] **Task 25** *(DONE)*: Fix CI workflow gates and tag-triggered release automation in `.github/workflows/build.yml`
   - Add `tags: ['v*']` trigger so `git-cliff` changelog generation and `softprops/action-gh-release` actually execute on releases
   - Remove unused `cargo-llvm-cov` installation (or wire an actual coverage step), add `typos` and `cargo deny check` gates, and add macOS/Windows build+test matrix coverage for `memmap2`
 - [ ] **Task 26**: Support multi-backend section selection in `arch` (`--section` / `--backend`) and surface unselected same-role variants
