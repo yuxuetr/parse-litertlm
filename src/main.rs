@@ -1,5 +1,5 @@
 use std::fs::{self, File};
-use std::io::Read as _;
+use std::io::{self, BufWriter, Read as _};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -194,15 +194,16 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
         verify_sha256,
         section_filter: section,
       };
-      let (json, has_mismatch) = if detect_standalone_tflite(&file)? {
+      let has_mismatch = if detect_standalone_tflite(&file)? {
         let model = parse_tflite_file(&file, &opts).map_err(|e| e.to_string())?;
-        (serialize_json(&model, compact)?, false)
+        write_json_output(output.as_deref(), &model, compact)?;
+        false
       } else {
         let dag = parse_litertlm_file(&file, &opts).map_err(|e| e.to_string())?;
         let mismatch = has_sha256_mismatch(dag.sha256_checks.as_deref());
-        (serialize_json(&dag, compact)?, mismatch)
+        write_json_output(output.as_deref(), &dag, compact)?;
+        mismatch
       };
-      write_output(output.as_deref(), &json)?;
       if has_mismatch {
         return Ok(ExitCode::from(2));
       }
@@ -246,17 +247,17 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
         report.config_reconciliation = Some(reconcile_config(&report, &hf_cfg));
       }
 
-      let rendered = if json || compact {
-        serialize_json(&report, compact)?
+      if json || compact {
+        write_json_output(output.as_deref(), &report, compact)?;
       } else {
-        export::format_architecture_report(
+        let rendered = export::format_architecture_report(
           &report,
           &ArchSummaryOptions {
             show_all_layers: all_layers,
           },
-        )
-      };
-      write_output(output.as_deref(), &rendered)?;
+        );
+        write_output(output.as_deref(), &rendered)?;
+      }
       Ok(ExitCode::SUCCESS)
     }
 
@@ -380,18 +381,78 @@ fn detect_standalone_tflite(path: &Path) -> Result<bool, String> {
   Ok(n >= 8 && parse_litertlm::is_standalone_tflite(&head[..n]))
 }
 
-fn serialize_json<T: serde::Serialize>(value: &T, compact: bool) -> Result<String, String> {
-  let serialized = if compact {
-    serde_json::to_string(value)
+#[derive(Debug)]
+enum JsonWriteError {
+  Serialize(serde_json::Error),
+  Io(io::Error),
+}
+
+impl From<serde_json::Error> for JsonWriteError {
+  fn from(err: serde_json::Error) -> Self {
+    Self::Serialize(err)
+  }
+}
+
+impl From<io::Error> for JsonWriteError {
+  fn from(err: io::Error) -> Self {
+    Self::Io(err)
+  }
+}
+
+fn format_json_write_error(output: Option<&Path>, err: JsonWriteError) -> String {
+  match err {
+    JsonWriteError::Serialize(e) => format!("failed to serialize JSON: {e}"),
+    JsonWriteError::Io(source) => match output {
+      Some(path) => ParseError::Io {
+        path: path.to_path_buf(),
+        source,
+      }
+      .to_string(),
+      None => format!("failed to write JSON to stdout: {source}"),
+    },
+  }
+}
+
+fn write_json_to<W: io::Write, T: serde::Serialize>(
+  writer: &mut W,
+  value: &T,
+  compact: bool,
+) -> Result<(), JsonWriteError> {
+  if compact {
+    serde_json::to_writer(&mut *writer, value)?;
   } else {
-    serde_json::to_string_pretty(value)
-  };
-  serialized
-    .map(|mut s| {
-      s.push('\n');
-      s
-    })
-    .map_err(|e| format!("failed to serialize JSON: {e}"))
+    serde_json::to_writer_pretty(&mut *writer, value)?;
+  }
+  writer.write_all(b"\n")?;
+  writer.flush()?;
+  Ok(())
+}
+
+fn write_json_output<T: serde::Serialize>(
+  output: Option<&Path>,
+  value: &T,
+  compact: bool,
+) -> Result<(), String> {
+  const BUF_CAPACITY: usize = 64 * 1024;
+  match output {
+    Some(path) => {
+      let file = File::create(path).map_err(|source| {
+        ParseError::Io {
+          path: path.to_path_buf(),
+          source,
+        }
+        .to_string()
+      })?;
+      let mut writer = BufWriter::with_capacity(BUF_CAPACITY, file);
+      write_json_to(&mut writer, value, compact)
+        .map_err(|err| format_json_write_error(Some(path), err))
+    }
+    None => {
+      let stdout = io::stdout();
+      let mut writer = BufWriter::with_capacity(BUF_CAPACITY, stdout.lock());
+      write_json_to(&mut writer, value, compact).map_err(|err| format_json_write_error(None, err))
+    }
+  }
 }
 
 fn write_output(output: Option<&Path>, content: &str) -> Result<(), String> {
@@ -585,5 +646,21 @@ mod tests {
     assert!(!has_sha256_mismatch(None));
     assert!(!has_sha256_mismatch(Some(std::slice::from_ref(&ok_check))));
     assert!(has_sha256_mismatch(Some(&[ok_check, bad_check])));
+
+    let sample = serde_json::json!({"a": 1, "b": ["x", "y"]});
+    let mut compact_buf = Vec::new();
+    write_json_to(&mut compact_buf, &sample, true).expect("compact stream");
+    let compact_str = String::from_utf8(compact_buf).expect("utf8");
+    assert_eq!(compact_str, "{\"a\":1,\"b\":[\"x\",\"y\"]}\n");
+
+    let mut pretty_buf = Vec::new();
+    write_json_to(&mut pretty_buf, &sample, false).expect("pretty stream");
+    let pretty_str = String::from_utf8(pretty_buf).expect("utf8");
+    assert!(pretty_str.ends_with('\n'));
+    assert!(pretty_str.contains('\n'));
+    assert_eq!(
+      serde_json::from_str::<serde_json::Value>(&pretty_str).expect("parse pretty"),
+      sample
+    );
   }
 }

@@ -1,8 +1,11 @@
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashSet};
+use std::fmt;
 use std::io::Read as _;
 
 use flate2::read::ZlibDecoder;
 use prost::Message as _;
+use serde::de::{self, DeserializeSeed, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -158,138 +161,58 @@ pub fn decode_hf_tokenizer_zlib(
     });
   }
 
-  let root: Value =
-    serde_json::from_slice(&inflated).map_err(|err| ParseError::InvalidTokenizer {
-      section_index,
-      format: "HF_Tokenizer_Zlib",
-      message: format!("invalid tokenizer.json: {err}"),
-    })?;
-  let Some(root_obj) = root.as_object() else {
-    return Err(ParseError::InvalidTokenizer {
-      section_index,
-      format: "HF_Tokenizer_Zlib",
-      message: "expected top-level JSON object".to_owned(),
-    });
-  };
+  let mut de = serde_json::Deserializer::from_slice(&inflated);
+  let mut parsed = HfTokenizerRootSeed {
+    lookup_ids,
+    forced_unk_token_name: None,
+  }
+  .deserialize(&mut de)
+  .map_err(|err| ParseError::InvalidTokenizer {
+    section_index,
+    format: "HF_Tokenizer_Zlib",
+    message: format!("invalid tokenizer.json: {err}"),
+  })?;
+  de.end().map_err(|err| ParseError::InvalidTokenizer {
+    section_index,
+    format: "HF_Tokenizer_Zlib",
+    message: format!("invalid tokenizer.json: {err}"),
+  })?;
 
-  let mut resolved_metadata_tokens: BTreeMap<i32, String> = BTreeMap::new();
-  let model_obj = root_obj.get("model").and_then(Value::as_object);
-  let model_type = model_obj
-    .and_then(|m| m.get("type"))
-    .and_then(Value::as_str)
-    .map(ToOwned::to_owned);
-  let byte_fallback = model_obj
-    .and_then(|m| m.get("byte_fallback"))
-    .and_then(Value::as_bool);
-  let unk_token_name = model_obj
-    .and_then(|m| m.get("unk_token"))
-    .and_then(Value::as_str);
-
-  let mut base_vocab_size = 0usize;
-  let mut max_id: Option<usize> = None;
-  let mut unk_token: Option<TokenizerSpecialToken> = None;
-
-  if let Some(vocab_val) = model_obj.and_then(|m| m.get("vocab")) {
-    match vocab_val {
-      Value::Object(map) => {
-        base_vocab_size = map.len();
-        for (tok_str, id_val) in map {
-          if let Some(id_u64) = id_val.as_u64()
-            && let Ok(id) = usize::try_from(id_u64)
-          {
-            max_id = Some(max_id.map_or(id, |cur| cur.max(id)));
-            if let Ok(id_i32) = i32::try_from(id)
-              && lookup_ids.contains(&id_i32)
-            {
-              resolved_metadata_tokens.insert(id_i32, tok_str.clone());
-            }
-            if unk_token_name == Some(tok_str.as_str()) {
-              unk_token = Some(TokenizerSpecialToken {
-                id,
-                content: tok_str.clone(),
-                kind: "unknown".to_owned(),
-              });
-            }
-          }
-        }
-      }
-      Value::Array(arr) => {
-        base_vocab_size = arr.len();
-        for (id, entry) in arr.iter().enumerate() {
-          max_id = Some(max_id.map_or(id, |cur| cur.max(id)));
-          if let Some(tok_str) = entry
-            .as_array()
-            .and_then(|pair| pair.first())
-            .and_then(Value::as_str)
-          {
-            if let Ok(id_i32) = i32::try_from(id)
-              && lookup_ids.contains(&id_i32)
-            {
-              resolved_metadata_tokens.insert(id_i32, tok_str.to_owned());
-            }
-            if unk_token_name == Some(tok_str) {
-              unk_token = Some(TokenizerSpecialToken {
-                id,
-                content: tok_str.to_owned(),
-                kind: "unknown".to_owned(),
-              });
-            }
-          }
-        }
-      }
-      _ => {}
+  // Rare out-of-order case where `model.vocab` preceded `model.unk_token` in JSON.
+  if parsed.model.saw_vocab_before_unk
+    && parsed.model.unk_token.is_none()
+    && let Some(unk_name) = parsed.model.unk_token_name.as_deref()
+  {
+    let mut de2 = serde_json::Deserializer::from_slice(&inflated);
+    if let Ok(resolved_unk) = (HfUnkOnlyRootSeed {
+      unk_token_name: unk_name,
+    })
+    .deserialize(&mut de2)
+    {
+      parsed.model.unk_token = resolved_unk;
     }
   }
 
-  let mut added_tokens_count = 0usize;
-  let mut special_tokens_count = 0usize;
-  let mut special_tokens = Vec::new();
-  if let Some(added) = root_obj.get("added_tokens").and_then(Value::as_array) {
-    added_tokens_count = added.len();
-    for entry in added {
-      let Some(obj) = entry.as_object() else {
-        continue;
-      };
-      let Some(id) = obj
-        .get("id")
-        .and_then(Value::as_u64)
-        .and_then(|v| usize::try_from(v).ok())
-      else {
-        continue;
-      };
-      let Some(content) = obj.get("content").and_then(Value::as_str) else {
-        continue;
-      };
-      let is_special = obj.get("special").and_then(Value::as_bool).unwrap_or(false);
-      max_id = Some(max_id.map_or(id, |cur| cur.max(id)));
-      if let Ok(id_i32) = i32::try_from(id)
-        && lookup_ids.contains(&id_i32)
-      {
-        resolved_metadata_tokens.insert(id_i32, content.to_owned());
-      }
-      if is_special {
-        special_tokens_count += 1;
-      }
-      special_tokens.push(TokenizerSpecialToken {
-        id,
-        content: content.to_owned(),
-        kind: if is_special {
-          "special".to_owned()
-        } else {
-          "added".to_owned()
-        },
-      });
-    }
-  }
+  let mut resolved_metadata_tokens = parsed.model.vocab_resolved;
+  resolved_metadata_tokens.extend(parsed.added.added_resolved);
+
+  let mut special_tokens = parsed.added.special_tokens;
   special_tokens.sort_by_key(|t| t.id);
 
+  let max_id = match (parsed.model.max_id, parsed.added.max_id) {
+    (Some(a), Some(b)) => Some(a.max(b)),
+    (Some(a), None) => Some(a),
+    (None, Some(b)) => Some(b),
+    (None, None) => None,
+  };
+  let base_vocab_size = parsed.model.base_vocab_size;
   let total_vocab_size = max_id.map_or(base_vocab_size, |m| (m + 1).max(base_vocab_size));
 
   let pipeline_raw = TokenizerPipelineInfo {
-    normalizer: extract_hf_stage_type(root_obj.get("normalizer")),
-    pre_tokenizer: extract_hf_stage_type(root_obj.get("pre_tokenizer")),
-    post_processor: extract_hf_stage_type(root_obj.get("post_processor")),
-    decoder: extract_hf_stage_type(root_obj.get("decoder")),
+    normalizer: extract_hf_stage_type(parsed.normalizer.as_ref()),
+    pre_tokenizer: extract_hf_stage_type(parsed.pre_tokenizer.as_ref()),
+    post_processor: extract_hf_stage_type(parsed.post_processor.as_ref()),
+    decoder: extract_hf_stage_type(parsed.decoder.as_ref()),
     add_dummy_prefix: None,
     remove_extra_whitespaces: None,
   };
@@ -300,14 +223,14 @@ pub fn decode_hf_tokenizer_zlib(
     format: TokenizerFormat::HfTokenizerZlib,
     raw_section_bytes: bytes.len() as u64,
     uncompressed_bytes: Some(inflated.len() as u64),
-    model_type,
+    model_type: parsed.model.model_type,
     base_vocab_size,
-    added_tokens_count,
-    special_tokens_count,
+    added_tokens_count: parsed.added.added_tokens_count,
+    special_tokens_count: parsed.added.special_tokens_count,
     byte_tokens_count: 0,
     total_vocab_size,
-    byte_fallback,
-    unk_token,
+    byte_fallback: parsed.model.byte_fallback,
+    unk_token: parsed.model.unk_token,
     bos_token: None,
     eos_token: None,
     pad_token: None,
@@ -479,6 +402,676 @@ fn extract_hf_stage_type(v: Option<&Value>) -> Option<String> {
     }
   }
   Some(ty.to_owned())
+}
+
+/// Zero-copy string wrapper that borrows directly from the JSON slice when unescaped.
+struct BorrowedStr<'de>(Cow<'de, str>);
+
+impl<'de> Deserialize<'de> for BorrowedStr<'de> {
+  fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+    struct StrVisitor;
+    impl<'de> Visitor<'de> for StrVisitor {
+      type Value = BorrowedStr<'de>;
+      fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a JSON string")
+      }
+      fn visit_borrowed_str<E: de::Error>(self, v: &'de str) -> Result<Self::Value, E> {
+        Ok(BorrowedStr(Cow::Borrowed(v)))
+      }
+      fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+        Ok(BorrowedStr(Cow::Owned(v.to_owned())))
+      }
+      fn visit_string<E: de::Error>(self, v: String) -> Result<Self::Value, E> {
+        Ok(BorrowedStr(Cow::Owned(v)))
+      }
+    }
+    deserializer.deserialize_str(StrVisitor)
+  }
+}
+
+/// Fault-tolerant JSON string extractor (borrows when unescaped; ignores non-string values).
+struct OptStr<'de>(Option<Cow<'de, str>>);
+
+impl<'de> Deserialize<'de> for OptStr<'de> {
+  fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+    struct OptStrVisitor;
+    impl<'de> Visitor<'de> for OptStrVisitor {
+      type Value = OptStr<'de>;
+      fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("any JSON value")
+      }
+      fn visit_borrowed_str<E: de::Error>(self, v: &'de str) -> Result<Self::Value, E> {
+        Ok(OptStr(Some(Cow::Borrowed(v))))
+      }
+      fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+        Ok(OptStr(Some(Cow::Owned(v.to_owned()))))
+      }
+      fn visit_string<E: de::Error>(self, v: String) -> Result<Self::Value, E> {
+        Ok(OptStr(Some(Cow::Owned(v))))
+      }
+      fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
+        Ok(OptStr(None))
+      }
+      fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self::Value, E> {
+        Ok(OptStr(None))
+      }
+      fn visit_u64<E: de::Error>(self, _: u64) -> Result<Self::Value, E> {
+        Ok(OptStr(None))
+      }
+      fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
+        Ok(OptStr(None))
+      }
+      fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+        Ok(OptStr(None))
+      }
+      fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+        Ok(OptStr(None))
+      }
+      fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+        while seq.next_element::<IgnoredAny>()?.is_some() {}
+        Ok(OptStr(None))
+      }
+      fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+        while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+        Ok(OptStr(None))
+      }
+    }
+    deserializer.deserialize_any(OptStrVisitor)
+  }
+}
+
+/// Fault-tolerant JSON `u64` extractor (ignores non-unsigned-integer values without allocation).
+struct OptU64(Option<u64>);
+
+impl<'de> Deserialize<'de> for OptU64 {
+  fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+    struct OptU64Visitor;
+    impl<'de> Visitor<'de> for OptU64Visitor {
+      type Value = OptU64;
+      fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("any JSON value")
+      }
+      fn visit_u64<E: de::Error>(self, v: u64) -> Result<Self::Value, E> {
+        Ok(OptU64(Some(v)))
+      }
+      fn visit_i64<E: de::Error>(self, v: i64) -> Result<Self::Value, E> {
+        Ok(OptU64(u64::try_from(v).ok()))
+      }
+      fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
+        Ok(OptU64(None))
+      }
+      fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
+        Ok(OptU64(None))
+      }
+      fn visit_str<E: de::Error>(self, _: &str) -> Result<Self::Value, E> {
+        Ok(OptU64(None))
+      }
+      fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+        Ok(OptU64(None))
+      }
+      fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+        Ok(OptU64(None))
+      }
+      fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+        while seq.next_element::<IgnoredAny>()?.is_some() {}
+        Ok(OptU64(None))
+      }
+      fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+        while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+        Ok(OptU64(None))
+      }
+    }
+    deserializer.deserialize_any(OptU64Visitor)
+  }
+}
+
+/// Fault-tolerant JSON `bool` extractor (ignores non-bool values without allocation).
+struct OptBool(Option<bool>);
+
+impl<'de> Deserialize<'de> for OptBool {
+  fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+    struct OptBoolVisitor;
+    impl<'de> Visitor<'de> for OptBoolVisitor {
+      type Value = OptBool;
+      fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("any JSON value")
+      }
+      fn visit_bool<E: de::Error>(self, v: bool) -> Result<Self::Value, E> {
+        Ok(OptBool(Some(v)))
+      }
+      fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self::Value, E> {
+        Ok(OptBool(None))
+      }
+      fn visit_u64<E: de::Error>(self, _: u64) -> Result<Self::Value, E> {
+        Ok(OptBool(None))
+      }
+      fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
+        Ok(OptBool(None))
+      }
+      fn visit_str<E: de::Error>(self, _: &str) -> Result<Self::Value, E> {
+        Ok(OptBool(None))
+      }
+      fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+        Ok(OptBool(None))
+      }
+      fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+        Ok(OptBool(None))
+      }
+      fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+        while seq.next_element::<IgnoredAny>()?.is_some() {}
+        Ok(OptBool(None))
+      }
+      fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+        while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+        Ok(OptBool(None))
+      }
+    }
+    deserializer.deserialize_any(OptBoolVisitor)
+  }
+}
+
+#[derive(Default)]
+struct HfVocabParsed {
+  base_vocab_size: usize,
+  max_id: Option<usize>,
+  unk_token: Option<TokenizerSpecialToken>,
+  vocab_resolved: BTreeMap<i32, String>,
+}
+
+struct HfVocabSeed<'a> {
+  lookup_ids: &'a HashSet<i32>,
+  unk_token_name: Option<&'a str>,
+}
+
+impl<'de> DeserializeSeed<'de> for HfVocabSeed<'_> {
+  type Value = HfVocabParsed;
+
+  fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
+    deserializer.deserialize_any(self)
+  }
+}
+
+impl<'de> Visitor<'de> for HfVocabSeed<'_> {
+  type Value = HfVocabParsed;
+
+  fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    f.write_str("a vocab object or Unigram vocab array")
+  }
+
+  fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+    let mut out = HfVocabParsed::default();
+    while let Some((BorrowedStr(tok_str), OptU64(id_opt))) =
+      map.next_entry::<BorrowedStr<'de>, OptU64>()?
+    {
+      out.base_vocab_size += 1;
+      if let Some(id_u64) = id_opt
+        && let Ok(id) = usize::try_from(id_u64)
+      {
+        out.max_id = Some(out.max_id.map_or(id, |cur| cur.max(id)));
+        if let Ok(id_i32) = i32::try_from(id)
+          && self.lookup_ids.contains(&id_i32)
+        {
+          out
+            .vocab_resolved
+            .insert(id_i32, tok_str.as_ref().to_owned());
+        }
+        if self.unk_token_name == Some(tok_str.as_ref()) {
+          out.unk_token = Some(TokenizerSpecialToken {
+            id,
+            content: tok_str.into_owned(),
+            kind: "unknown".to_owned(),
+          });
+        }
+      }
+    }
+    Ok(out)
+  }
+
+  fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+    struct UnigramPairFirst<'de>(Option<Cow<'de, str>>);
+    impl<'de> Deserialize<'de> for UnigramPairFirst<'de> {
+      fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct PairVisitor;
+        impl<'de> Visitor<'de> for PairVisitor {
+          type Value = UnigramPairFirst<'de>;
+          fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("a Unigram [token, score] entry")
+          }
+          fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+            let first = match seq.next_element::<OptStr<'de>>()? {
+              Some(OptStr(s)) => s,
+              None => None,
+            };
+            while seq.next_element::<IgnoredAny>()?.is_some() {}
+            Ok(UnigramPairFirst(first))
+          }
+          fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
+            Ok(UnigramPairFirst(None))
+          }
+          fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self::Value, E> {
+            Ok(UnigramPairFirst(None))
+          }
+          fn visit_u64<E: de::Error>(self, _: u64) -> Result<Self::Value, E> {
+            Ok(UnigramPairFirst(None))
+          }
+          fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
+            Ok(UnigramPairFirst(None))
+          }
+          fn visit_str<E: de::Error>(self, _: &str) -> Result<Self::Value, E> {
+            Ok(UnigramPairFirst(None))
+          }
+          fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+            Ok(UnigramPairFirst(None))
+          }
+          fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+            Ok(UnigramPairFirst(None))
+          }
+          fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+            while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+            Ok(UnigramPairFirst(None))
+          }
+        }
+        deserializer.deserialize_any(PairVisitor)
+      }
+    }
+
+    let mut out = HfVocabParsed::default();
+    let mut id = 0usize;
+    while let Some(UnigramPairFirst(tok_opt)) = seq.next_element::<UnigramPairFirst<'de>>()? {
+      out.base_vocab_size += 1;
+      out.max_id = Some(out.max_id.map_or(id, |cur| cur.max(id)));
+      if let Some(tok_str) = tok_opt {
+        if let Ok(id_i32) = i32::try_from(id)
+          && self.lookup_ids.contains(&id_i32)
+        {
+          out
+            .vocab_resolved
+            .insert(id_i32, tok_str.as_ref().to_owned());
+        }
+        if self.unk_token_name == Some(tok_str.as_ref()) {
+          out.unk_token = Some(TokenizerSpecialToken {
+            id,
+            content: tok_str.into_owned(),
+            kind: "unknown".to_owned(),
+          });
+        }
+      }
+      id += 1;
+    }
+    Ok(out)
+  }
+
+  fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
+    Ok(HfVocabParsed::default())
+  }
+  fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self::Value, E> {
+    Ok(HfVocabParsed::default())
+  }
+  fn visit_u64<E: de::Error>(self, _: u64) -> Result<Self::Value, E> {
+    Ok(HfVocabParsed::default())
+  }
+  fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
+    Ok(HfVocabParsed::default())
+  }
+  fn visit_str<E: de::Error>(self, _: &str) -> Result<Self::Value, E> {
+    Ok(HfVocabParsed::default())
+  }
+  fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+    Ok(HfVocabParsed::default())
+  }
+  fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+    Ok(HfVocabParsed::default())
+  }
+}
+
+#[derive(Default)]
+struct HfModelParsed {
+  model_type: Option<String>,
+  byte_fallback: Option<bool>,
+  unk_token_name: Option<String>,
+  saw_vocab_before_unk: bool,
+  base_vocab_size: usize,
+  max_id: Option<usize>,
+  unk_token: Option<TokenizerSpecialToken>,
+  vocab_resolved: BTreeMap<i32, String>,
+}
+
+struct HfModelSeed<'a> {
+  lookup_ids: &'a HashSet<i32>,
+  forced_unk_token_name: Option<&'a str>,
+}
+
+impl<'de> DeserializeSeed<'de> for HfModelSeed<'_> {
+  type Value = HfModelParsed;
+
+  fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
+    deserializer.deserialize_any(self)
+  }
+}
+
+impl<'de> Visitor<'de> for HfModelSeed<'_> {
+  type Value = HfModelParsed;
+
+  fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    f.write_str("a tokenizer model object")
+  }
+
+  fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+    let mut out = HfModelParsed::default();
+    let mut saw_vocab = false;
+
+    while let Some(BorrowedStr(key)) = map.next_key::<BorrowedStr<'de>>()? {
+      match key.as_ref() {
+        "type" => {
+          out.model_type = map.next_value::<OptStr<'de>>()?.0.map(Cow::into_owned);
+        }
+        "byte_fallback" => {
+          out.byte_fallback = map.next_value::<OptBool>()?.0;
+        }
+        "unk_token" => {
+          out.unk_token_name = map.next_value::<OptStr<'de>>()?.0.map(Cow::into_owned);
+          if saw_vocab {
+            out.saw_vocab_before_unk = true;
+          }
+        }
+        "vocab" => {
+          saw_vocab = true;
+          let unk_name = self.forced_unk_token_name.or(out.unk_token_name.as_deref());
+          let vocab = map.next_value_seed(HfVocabSeed {
+            lookup_ids: self.lookup_ids,
+            unk_token_name: unk_name,
+          })?;
+          out.base_vocab_size = vocab.base_vocab_size;
+          out.max_id = vocab.max_id;
+          out.unk_token = vocab.unk_token;
+          out.vocab_resolved = vocab.vocab_resolved;
+        }
+        // Skip large `merges` arrays and all unused model properties with zero heap allocations.
+        _ => {
+          let _ = map.next_value::<IgnoredAny>()?;
+        }
+      }
+    }
+    Ok(out)
+  }
+
+  fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
+    Ok(HfModelParsed::default())
+  }
+  fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self::Value, E> {
+    Ok(HfModelParsed::default())
+  }
+  fn visit_u64<E: de::Error>(self, _: u64) -> Result<Self::Value, E> {
+    Ok(HfModelParsed::default())
+  }
+  fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
+    Ok(HfModelParsed::default())
+  }
+  fn visit_str<E: de::Error>(self, _: &str) -> Result<Self::Value, E> {
+    Ok(HfModelParsed::default())
+  }
+  fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+    Ok(HfModelParsed::default())
+  }
+  fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+    Ok(HfModelParsed::default())
+  }
+  fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+    while seq.next_element::<IgnoredAny>()?.is_some() {}
+    Ok(HfModelParsed::default())
+  }
+}
+
+#[derive(Default)]
+struct HfAddedTokensParsed {
+  added_tokens_count: usize,
+  special_tokens_count: usize,
+  max_id: Option<usize>,
+  special_tokens: Vec<TokenizerSpecialToken>,
+  added_resolved: BTreeMap<i32, String>,
+}
+
+struct HfAddedTokensSeed<'a> {
+  lookup_ids: &'a HashSet<i32>,
+}
+
+impl<'de> DeserializeSeed<'de> for HfAddedTokensSeed<'_> {
+  type Value = HfAddedTokensParsed;
+
+  fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
+    deserializer.deserialize_any(self)
+  }
+}
+
+impl<'de> Visitor<'de> for HfAddedTokensSeed<'_> {
+  type Value = HfAddedTokensParsed;
+
+  fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    f.write_str("an added_tokens array")
+  }
+
+  fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+    struct AddedEntry(Option<(usize, String, bool)>);
+    impl<'de> Deserialize<'de> for AddedEntry {
+      fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct EntryVisitor;
+        impl<'de> Visitor<'de> for EntryVisitor {
+          type Value = AddedEntry;
+          fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("an added token entry")
+          }
+          fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+            let mut id: Option<usize> = None;
+            let mut content: Option<String> = None;
+            let mut is_special = false;
+            while let Some(BorrowedStr(key)) = map.next_key::<BorrowedStr<'de>>()? {
+              match key.as_ref() {
+                "id" => {
+                  id = map
+                    .next_value::<OptU64>()?
+                    .0
+                    .and_then(|v| usize::try_from(v).ok());
+                }
+                "content" => {
+                  content = map.next_value::<OptStr<'de>>()?.0.map(Cow::into_owned);
+                }
+                "special" => {
+                  is_special = map.next_value::<OptBool>()?.0.unwrap_or(false);
+                }
+                _ => {
+                  let _ = map.next_value::<IgnoredAny>()?;
+                }
+              }
+            }
+            Ok(AddedEntry(id.zip(content).map(|(i, c)| (i, c, is_special))))
+          }
+          fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
+            Ok(AddedEntry(None))
+          }
+          fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self::Value, E> {
+            Ok(AddedEntry(None))
+          }
+          fn visit_u64<E: de::Error>(self, _: u64) -> Result<Self::Value, E> {
+            Ok(AddedEntry(None))
+          }
+          fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
+            Ok(AddedEntry(None))
+          }
+          fn visit_str<E: de::Error>(self, _: &str) -> Result<Self::Value, E> {
+            Ok(AddedEntry(None))
+          }
+          fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+            Ok(AddedEntry(None))
+          }
+          fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+            Ok(AddedEntry(None))
+          }
+          fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+            while seq.next_element::<IgnoredAny>()?.is_some() {}
+            Ok(AddedEntry(None))
+          }
+        }
+        deserializer.deserialize_any(EntryVisitor)
+      }
+    }
+
+    let mut out = HfAddedTokensParsed::default();
+    while let Some(AddedEntry(entry)) = seq.next_element::<AddedEntry>()? {
+      out.added_tokens_count += 1;
+      let Some((id, content, is_special)) = entry else {
+        continue;
+      };
+      out.max_id = Some(out.max_id.map_or(id, |cur| cur.max(id)));
+      if let Ok(id_i32) = i32::try_from(id)
+        && self.lookup_ids.contains(&id_i32)
+      {
+        out.added_resolved.insert(id_i32, content.clone());
+      }
+      if is_special {
+        out.special_tokens_count += 1;
+      }
+      out.special_tokens.push(TokenizerSpecialToken {
+        id,
+        content,
+        kind: if is_special {
+          "special".to_owned()
+        } else {
+          "added".to_owned()
+        },
+      });
+    }
+    Ok(out)
+  }
+
+  fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
+    Ok(HfAddedTokensParsed::default())
+  }
+  fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self::Value, E> {
+    Ok(HfAddedTokensParsed::default())
+  }
+  fn visit_u64<E: de::Error>(self, _: u64) -> Result<Self::Value, E> {
+    Ok(HfAddedTokensParsed::default())
+  }
+  fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
+    Ok(HfAddedTokensParsed::default())
+  }
+  fn visit_str<E: de::Error>(self, _: &str) -> Result<Self::Value, E> {
+    Ok(HfAddedTokensParsed::default())
+  }
+  fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+    Ok(HfAddedTokensParsed::default())
+  }
+  fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+    Ok(HfAddedTokensParsed::default())
+  }
+  fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+    while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+    Ok(HfAddedTokensParsed::default())
+  }
+}
+
+#[derive(Default)]
+struct HfTokenizerRootParsed {
+  model: HfModelParsed,
+  added: HfAddedTokensParsed,
+  normalizer: Option<Value>,
+  pre_tokenizer: Option<Value>,
+  post_processor: Option<Value>,
+  decoder: Option<Value>,
+}
+
+struct HfTokenizerRootSeed<'a> {
+  lookup_ids: &'a HashSet<i32>,
+  forced_unk_token_name: Option<&'a str>,
+}
+
+impl<'de> DeserializeSeed<'de> for HfTokenizerRootSeed<'_> {
+  type Value = HfTokenizerRootParsed;
+
+  fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
+    deserializer.deserialize_map(self)
+  }
+}
+
+impl<'de> Visitor<'de> for HfTokenizerRootSeed<'_> {
+  type Value = HfTokenizerRootParsed;
+
+  fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    f.write_str("top-level JSON object")
+  }
+
+  fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+    let mut out = HfTokenizerRootParsed::default();
+    while let Some(BorrowedStr(key)) = map.next_key::<BorrowedStr<'de>>()? {
+      match key.as_ref() {
+        "model" => {
+          out.model = map.next_value_seed(HfModelSeed {
+            lookup_ids: self.lookup_ids,
+            forced_unk_token_name: self.forced_unk_token_name,
+          })?;
+        }
+        "added_tokens" => {
+          out.added = map.next_value_seed(HfAddedTokensSeed {
+            lookup_ids: self.lookup_ids,
+          })?;
+        }
+        "normalizer" => {
+          out.normalizer = Some(map.next_value::<Value>()?);
+        }
+        "pre_tokenizer" => {
+          out.pre_tokenizer = Some(map.next_value::<Value>()?);
+        }
+        "post_processor" => {
+          out.post_processor = Some(map.next_value::<Value>()?);
+        }
+        "decoder" => {
+          out.decoder = Some(map.next_value::<Value>()?);
+        }
+        _ => {
+          let _ = map.next_value::<IgnoredAny>()?;
+        }
+      }
+    }
+    Ok(out)
+  }
+}
+
+/// Minimal second pass invoked only if `model.vocab` preceded `model.unk_token` in JSON.
+struct HfUnkOnlyRootSeed<'a> {
+  unk_token_name: &'a str,
+}
+
+impl<'de> DeserializeSeed<'de> for HfUnkOnlyRootSeed<'_> {
+  type Value = Option<TokenizerSpecialToken>;
+
+  fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
+    deserializer.deserialize_map(self)
+  }
+}
+
+impl<'de> Visitor<'de> for HfUnkOnlyRootSeed<'_> {
+  type Value = Option<TokenizerSpecialToken>;
+
+  fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    f.write_str("top-level JSON object")
+  }
+
+  fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+    let empty_lookup = HashSet::new();
+    let mut unk = None;
+    while let Some(BorrowedStr(key)) = map.next_key::<BorrowedStr<'de>>()? {
+      if key.as_ref() == "model" {
+        let model = map.next_value_seed(HfModelSeed {
+          lookup_ids: &empty_lookup,
+          forced_unk_token_name: Some(self.unk_token_name),
+        })?;
+        unk = model.unk_token;
+      } else {
+        let _ = map.next_value::<IgnoredAny>()?;
+      }
+    }
+    Ok(unk)
+  }
 }
 
 /// Wire-level `prost` definitions for Google SentencePiece `sentencepiece_model.proto`.
@@ -769,5 +1362,60 @@ mod tests {
         ..
       }
     ));
+  }
+
+  #[test]
+  fn streams_hf_tokenizer_with_merges_skipped_out_of_order_unk_and_escaped_keys() {
+    // Exercises: (1) `added_tokens` appearing before `model` with ID collision precedence,
+    // (2) `model.vocab` appearing BEFORE `model.unk_token`, (3) JSON-escaped vocab keys (`\u0120`),
+    // and (4) `model.merges` skipped via IgnoredAny (both string and pair-array forms).
+    let json_payload = r#"{
+      "added_tokens": [
+        { "id": 1, "content": "<override>", "special": true, "lstrip": false },
+        { "id": 10, "content": "<|eot|>", "special": true }
+      ],
+      "model": {
+        "type": "BPE",
+        "vocab": { "\u0120hello": 1, "world": 2, "<unk>": 5 },
+        "merges": ["a b", ["c", "d"], "e f"],
+        "unk_token": "<unk>",
+        "byte_fallback": true
+      }
+    }"#;
+
+    let mut enc = ZlibEncoder::new(Vec::new(), Compression::default());
+    enc.write_all(json_payload.as_bytes()).expect("zlib write");
+    let compressed = enc.finish().expect("zlib finish");
+    let mut prefixed = (json_payload.len() as u64).to_le_bytes().to_vec();
+    prefixed.extend_from_slice(&compressed);
+
+    let lookup: HashSet<i32> = [1, 2, 5, 10].into_iter().collect();
+    let info = decode_hf_tokenizer_zlib(0, &prefixed, &lookup).expect("decode hf");
+    assert_eq!(info.base_vocab_size, 3);
+    assert_eq!(info.added_tokens_count, 2);
+    assert_eq!(info.special_tokens_count, 2);
+    assert_eq!(info.total_vocab_size, 11);
+    assert_eq!(info.byte_fallback, Some(true));
+    assert_eq!(
+      info.unk_token.as_ref().map(|t| (t.id, t.content.as_str())),
+      Some((5, "<unk>"))
+    );
+    // `added_tokens` must win over `model.vocab` on colliding token ID 1.
+    assert_eq!(
+      info.resolved_metadata_tokens.get(&1).map(String::as_str),
+      Some("<override>")
+    );
+    assert_eq!(
+      info.resolved_metadata_tokens.get(&2).map(String::as_str),
+      Some("world")
+    );
+    assert_eq!(
+      info.resolved_metadata_tokens.get(&5).map(String::as_str),
+      Some("<unk>")
+    );
+    assert_eq!(
+      info.resolved_metadata_tokens.get(&10).map(String::as_str),
+      Some("<|eot|>")
+    );
   }
 }

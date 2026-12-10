@@ -49,7 +49,7 @@ Verified against `litert-lm-peek`, `litert-lm describe`, and raw protobuf bytes 
 - [x] **Task 27** *(DONE)*: Clean up unused `ParseError::SectionSha256Mismatch` and derive `serde::Deserialize` on public IR types
   - Remove the unconstructed `SectionSha256Mismatch` variant from `src/error.rs`
   - Derive `Deserialize` across `ContainerDag`, `ModelDag`, `SubgraphDag`, `ArchitectureReport`, and nested public IR structs (`src/dag.rs`, `src/arch.rs`, `src/container.rs`, `src/proto.rs`, `src/tokenizer.rs`, `src/hf_config.rs`) with JSON round-trip tests
-- [ ] **Task 28**: Stream CLI JSON output via `BufWriter` and eliminate full-DOM `serde_json::Value` allocation in `HF_Tokenizer_Zlib` decoding
+- [x] **Task 28** *(DONE)*: Stream CLI JSON output via `BufWriter` and eliminate full-DOM `serde_json::Value` allocation in `HF_Tokenizer_Zlib` decoding
   - Profile real `.litertlm` parse breakdown first to establish a measured baseline before and after optimization
   - Replace `serde_json::to_string(_pretty)` buffering in `src/main.rs` with streaming `BufWriter` + `serde_json::to_writer(_pretty)`
   - Replace dynamic `serde_json::Value` DOM parsing in `src/tokenizer.rs` with a minimal typed `Deserialize` structure using `serde::de::IgnoredAny` to skip `model.merges` while preserving exact output and regression tests
