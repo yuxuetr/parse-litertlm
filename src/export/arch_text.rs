@@ -438,6 +438,47 @@ pub fn format_architecture_report(
     );
   }
 
+  // Audio Encoder
+  if let Some(aud) = &report.audio_encoder {
+    let backend_suffix = aud
+      .section_index
+      .and_then(|sec| component_backend(&report.pipeline.components, sec))
+      .map_or_else(String::new, |b| format!(" | backend={b}"));
+    let _ = writeln!(
+      &mut out,
+      "\nAudio Encoder (Section #{}{backend_suffix} | {:?} | sig='{}' -> sg#{}):",
+      aud.section_index.unwrap_or(0),
+      aud.kind,
+      aud.canonical_signature,
+      aud.canonical_subgraph,
+    );
+    let _ = writeln!(
+      &mut out,
+      "  layers={} | hidden={} | heads={} | head_dim={} | ffn={} | conv_kernel={} | subsampling_convs={} | norm={} | rel_or_rope={}",
+      aud.num_layers,
+      opt_usize_str(aud.hidden_size),
+      opt_usize_str(aud.num_heads),
+      opt_usize_str(aud.head_dim),
+      opt_usize_str(aud.ffn_dim),
+      opt_usize_str(aud.conv_kernel_size),
+      aud.subsampling_conv_layers,
+      aud
+        .norm_kind
+        .map_or_else(|| "-".to_owned(), |n| format!("{n:?}")),
+      aud.has_relative_or_rotary_pos,
+    );
+    let _ = writeln!(
+      &mut out,
+      "  weights={} | est_params={} | out={} | frontend_sec={} | adapter_sec={} adapter_out={}",
+      format_bytes(aud.weight_bytes),
+      format_params(aud.estimated_params),
+      opt_shape_str(aud.output_shape.as_deref()),
+      opt_usize_str(aud.frontend_section_index),
+      opt_usize_str(aud.adapter_section_index),
+      opt_shape_str(aud.adapter_output_shape.as_deref()),
+    );
+  }
+
   // Per-Layer Embedder
   if let Some(ple) = &report.per_layer_embedder {
     let backend_suffix = ple
@@ -460,6 +501,83 @@ pub fn format_architecture_report(
       format_bytes(ple.weight_bytes),
       format_params(ple.estimated_params),
     );
+  }
+
+  // MTP Speculative Drafter
+  if let Some(mtp) = &report.mtp_drafter {
+    let backend_suffix = mtp
+      .section_index
+      .and_then(|sec| component_backend(&report.pipeline.components, sec))
+      .map_or_else(String::new, |b| format!(" | backend={b}"));
+    let _ = writeln!(
+      &mut out,
+      "\nMTP Speculative Drafter (Section #{}{backend_suffix} | sig='{}' -> sg#{}):",
+      mtp.section_index.unwrap_or(0),
+      mtp.canonical_signature,
+      mtp.canonical_subgraph,
+    );
+    let _ = writeln!(
+      &mut out,
+      "  layers={} | hidden={} | vocab={} | fusion_projs={} | has_head={} | weights={} | est_params={}",
+      mtp.num_layers,
+      opt_usize_str(mtp.hidden_size),
+      opt_usize_str(mtp.vocab_size),
+      mtp.fusion_projections.len(),
+      mtp.head.is_some(),
+      format_bytes(mtp.weight_bytes),
+      format_params(mtp.estimated_params),
+    );
+    for proj in &mtp.fusion_projections {
+      let _ = writeln!(
+        &mut out,
+        "  fusion {}: shape={:?} quant={} ({})",
+        proj.role,
+        proj.weight_shape,
+        proj.quant,
+        format_bytes(proj.weight_bytes),
+      );
+    }
+    for layer in &mtp.layers {
+      write_layer_detail_line(&mut out, layer);
+    }
+  }
+
+  // Multimodal Adapters (VisionAdapter / AudioAdapter)
+  if !report.adapters.is_empty() {
+    let _ = writeln!(&mut out, "\nMultimodal Adapters:");
+    for adp in &report.adapters {
+      let backend_suffix = adp
+        .section_index
+        .and_then(|sec| component_backend(&report.pipeline.components, sec))
+        .map_or_else(String::new, |b| format!(" | backend={b}"));
+      let _ = writeln!(
+        &mut out,
+        "  {:?} (Section #{}{backend_suffix} | sig='{}'): {} -> {} | dims={}->{} | act={} | pooling=[{}] | norms={} | projs={} | weights={} | est_params={}",
+        adp.role,
+        adp.section_index.unwrap_or(0),
+        adp.canonical_signature,
+        opt_shape_str(adp.input_shape.as_deref()),
+        opt_shape_str(adp.output_shape.as_deref()),
+        opt_usize_str(adp.input_dim),
+        opt_usize_str(adp.output_dim),
+        adp.activation.as_deref().unwrap_or("-"),
+        adp.pooling_ops.join(", "),
+        adp.norms.len(),
+        adp.projections.len(),
+        format_bytes(adp.weight_bytes),
+        format_params(adp.estimated_params),
+      );
+      for proj in &adp.projections {
+        let _ = writeln!(
+          &mut out,
+          "    {}: shape={:?} quant={} ({})",
+          proj.role,
+          proj.weight_shape,
+          proj.quant,
+          format_bytes(proj.weight_bytes),
+        );
+      }
+    }
   }
 
   // Quantization & Parameter Accounting

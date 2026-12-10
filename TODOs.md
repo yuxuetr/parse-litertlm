@@ -73,7 +73,7 @@ Verified against `litert-lm-peek`, `litert-lm describe`, and raw protobuf bytes 
 - [x] **Task 33** *(DONE)*: Add zero-dependency single-file interactive HTML architecture explorer (`arch --html <FILE>`) with Level 1->2->3 click-to-zoom
   - Leverage recovered `[start_op, end_op)` layer/block anchors and `ModelDag` subgraphs to emit an offline self-contained HTML report (System Pipeline -> Layer Schedule -> Subgraph Op DAG drill-down + quantization breakdown)
   - Optionally support exporting Google AI Edge Model Explorer compatible JSON graphs (`arch --model-explorer-json <FILE>`)
-- [ ] **Task 34**: Recover deep block structure for `AudioEncoder`, `MtpDrafter`, and multimodal adapters plus `audio_config` HF reconciliation
+- [x] **Task 34** *(DONE)*: Recover deep block structure for `AudioEncoder`, `MtpDrafter`, and multimodal adapters plus `audio_config` HF reconciliation
   - Extend `ArchitectureReport` to recover layer/projection structures for Audio Encoders (e.g. Gemma 3n/4 Conformer), MTP Drafters, and Vision/Audio Adapters
   - Add `audio_config` parsing and tri-state reconciliation in `src/hf_config.rs` with synthetic regression tests
 - [ ] **Task 35**: Add `cargo-fuzz` targets and adversarial binary corpus for parser hardening

@@ -400,6 +400,18 @@ fn resolve_canonical_subgraph_index(
   {
     return Some(vis.canonical_subgraph);
   }
+  if let Some(aud) = &report.audio_encoder
+    && aud.section_index == model.section_index
+    && aud.canonical_subgraph < model.subgraphs.len()
+  {
+    return Some(aud.canonical_subgraph);
+  }
+  if let Some(mtp) = &report.mtp_drafter
+    && mtp.section_index == model.section_index
+    && mtp.canonical_subgraph < model.subgraphs.len()
+  {
+    return Some(mtp.canonical_subgraph);
+  }
   if let Some(sig) = model
     .signatures
     .iter()
@@ -666,6 +678,65 @@ fn resolve_op_namespace(
       }
     }
     return "vision_encoder/stem_or_head".to_owned();
+  }
+
+  if let Some(aud) = &report.audio_encoder
+    && aud.section_index == model.section_index
+    && aud.canonical_subgraph == sg_idx
+  {
+    for layer in &aud.layers {
+      if op_idx >= layer.op_range.0 && op_idx < layer.op_range.1 {
+        let prefix = format!("audio_encoder/layer_{:02}", layer.layer_index);
+        if let Some(r) = layer.ffn1_op_range
+          && op_idx >= r.0
+          && op_idx < r.1
+        {
+          return format!("{prefix}/ffn1");
+        }
+        if let Some(r) = layer.attn_op_range
+          && op_idx >= r.0
+          && op_idx < r.1
+        {
+          return format!("{prefix}/attn");
+        }
+        if let Some(r) = layer.conv_op_range
+          && op_idx >= r.0
+          && op_idx < r.1
+        {
+          return format!("{prefix}/conv");
+        }
+        if let Some(r) = layer.ffn2_op_range
+          && op_idx >= r.0
+          && op_idx < r.1
+        {
+          return format!("{prefix}/ffn2");
+        }
+        return prefix;
+      }
+    }
+    return "audio_encoder/subsampling_or_head".to_owned();
+  }
+
+  if let Some(mtp) = &report.mtp_drafter
+    && mtp.section_index == model.section_index
+    && mtp.canonical_subgraph == sg_idx
+  {
+    for layer in &mtp.layers {
+      if op_idx >= layer.op_range.0 && op_idx < layer.op_range.1 {
+        let prefix = format!("mtp_drafter/layer_{:02}", layer.layer_index);
+        if op_idx >= layer.mixer.op_range.0 && op_idx < layer.mixer.op_range.1 {
+          return format!("{prefix}/mixer");
+        }
+        if let Some(ffn) = &layer.ffn
+          && op_idx >= ffn.op_range.0
+          && op_idx < ffn.op_range.1
+        {
+          return format!("{prefix}/ffn");
+        }
+        return prefix;
+      }
+    }
+    return "mtp_drafter/fusion_or_head".to_owned();
   }
 
   format!("{role:?}")

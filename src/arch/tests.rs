@@ -3728,3 +3728,886 @@ fn estimates_decode_activation_peak_via_liveness_excluding_weights_and_state_ali
   assert_eq!(peak.largest_tensor_bytes, 2048);
   assert_eq!(peak.dynamic_tensors_skipped, 1);
 }
+
+#[test]
+fn recovers_conformer_audio_encoder_mtp_drafter_and_multimodal_adapters() {
+  // 1. Conformer AudioEncoder: 2 subsampling CONV_2D + 2 Macaron Conformer layers
+  //    (FFN1 -> Attn -> DepthwiseConv(k=5) -> FFN2) with hidden=512, ffn=2048, 8 heads x 64.
+  let audio_model = {
+    let mut tensors = Vec::new();
+    let mut ops = Vec::new();
+    let mut add_t = |name: &str, dtype: &str, shape: Vec<i32>, role: TensorRole, bytes: u64| {
+      let idx = tensors.len();
+      let storage = if bytes > 0 {
+        TensorStorage::Inline {
+          buffer_index: (idx as u32) + 1,
+          size_bytes: bytes,
+        }
+      } else {
+        TensorStorage::None
+      };
+      tensors.push(mk_tensor(
+        idx, name, dtype, shape, role, None, storage, None,
+      ));
+      idx
+    };
+
+    let t_mel = add_t(
+      "audio_mel",
+      "FLOAT32",
+      vec![1, 100, 128],
+      TensorRole::GraphInput,
+      0,
+    );
+    let t_sub_w1 = add_t(
+      "sub_w1",
+      "FLOAT16",
+      vec![128, 3, 3, 1],
+      TensorRole::Constant,
+      2304,
+    );
+    let t_sub1 = add_t(
+      "sub1",
+      "FLOAT32",
+      vec![1, 50, 64, 128],
+      TensorRole::Activation,
+      0,
+    );
+    let t_sub_w2 = add_t(
+      "sub_w2",
+      "FLOAT16",
+      vec![512, 3, 3, 128],
+      TensorRole::Constant,
+      1_179_648,
+    );
+    let t_sub2 = add_t(
+      "sub2",
+      "FLOAT32",
+      vec![1, 25, 512],
+      TensorRole::Activation,
+      0,
+    );
+
+    ops.push(mk_op(
+      ops.len(),
+      "CONV_2D",
+      vec![t_mel, t_sub_w1],
+      vec![t_sub1],
+      None,
+      None,
+      None,
+    ));
+    ops.push(mk_op(
+      ops.len(),
+      "CONV_2D",
+      vec![t_sub1, t_sub_w2],
+      vec![t_sub2],
+      None,
+      None,
+      None,
+    ));
+
+    let mut cur = t_sub2;
+    for l in 0..2 {
+      // FFN1 (Macaron half-step)
+      let t_n1 = add_t(
+        &format!("l{l}_n1"),
+        "FLOAT32",
+        vec![1, 25, 512],
+        TensorRole::Activation,
+        0,
+      );
+      let t_up_w = add_t(
+        &format!("l{l}_ffn1_up_w"),
+        "INT8",
+        vec![2048, 512],
+        TensorRole::Constant,
+        1_048_576,
+      );
+      let t_up = add_t(
+        &format!("l{l}_ffn1_up"),
+        "FLOAT32",
+        vec![1, 25, 2048],
+        TensorRole::Activation,
+        0,
+      );
+      let t_act = add_t(
+        &format!("l{l}_ffn1_act"),
+        "FLOAT32",
+        vec![1, 25, 2048],
+        TensorRole::Activation,
+        0,
+      );
+      let t_dn_w = add_t(
+        &format!("l{l}_ffn1_dn_w"),
+        "INT8",
+        vec![512, 2048],
+        TensorRole::Constant,
+        1_048_576,
+      );
+      let t_dn = add_t(
+        &format!("l{l}_ffn1_dn"),
+        "FLOAT32",
+        vec![1, 25, 512],
+        TensorRole::Activation,
+        0,
+      );
+      let t_r1 = add_t(
+        &format!("l{l}_r1"),
+        "FLOAT32",
+        vec![1, 25, 512],
+        TensorRole::Activation,
+        0,
+      );
+
+      ops.push(mk_op(
+        ops.len(),
+        "STABLEHLO_COMPOSITE",
+        vec![cur],
+        vec![t_n1],
+        Some(CompositeInfo {
+          name: "odml.rms_norm".to_owned(),
+          decomposition_subgraph_index: None,
+          version: 1,
+          attributes: None,
+        }),
+        None,
+        None,
+      ));
+      ops.push(mk_op(
+        ops.len(),
+        "FULLY_CONNECTED",
+        vec![t_n1, t_up_w],
+        vec![t_up],
+        None,
+        None,
+        None,
+      ));
+      ops.push(mk_op(
+        ops.len(),
+        "LOGISTIC",
+        vec![t_up],
+        vec![t_act],
+        None,
+        None,
+        None,
+      ));
+      ops.push(mk_op(
+        ops.len(),
+        "FULLY_CONNECTED",
+        vec![t_act, t_dn_w],
+        vec![t_dn],
+        None,
+        None,
+        None,
+      ));
+      ops.push(mk_op(
+        ops.len(),
+        "ADD",
+        vec![cur, t_dn],
+        vec![t_r1],
+        None,
+        None,
+        None,
+      ));
+
+      // Attention (SDPA composite with Q shape [1, 25, 8, 64])
+      let t_q = add_t(
+        &format!("l{l}_q"),
+        "FLOAT32",
+        vec![1, 25, 8, 64],
+        TensorRole::Activation,
+        0,
+      );
+      let t_sdpa = add_t(
+        &format!("l{l}_sdpa"),
+        "FLOAT32",
+        vec![1, 25, 512],
+        TensorRole::Activation,
+        0,
+      );
+      let t_r2 = add_t(
+        &format!("l{l}_r2"),
+        "FLOAT32",
+        vec![1, 25, 512],
+        TensorRole::Activation,
+        0,
+      );
+      ops.push(mk_op(
+        ops.len(),
+        "RESHAPE",
+        vec![t_r1],
+        vec![t_q],
+        None,
+        None,
+        None,
+      ));
+      ops.push(mk_op(
+        ops.len(),
+        "STABLEHLO_COMPOSITE",
+        vec![t_q],
+        vec![t_sdpa],
+        Some(CompositeInfo {
+          name: "odml.scaled_dot_product_attention".to_owned(),
+          decomposition_subgraph_index: None,
+          version: 1,
+          attributes: None,
+        }),
+        None,
+        None,
+      ));
+      ops.push(mk_op(
+        ops.len(),
+        "ADD",
+        vec![t_r1, t_sdpa],
+        vec![t_r2],
+        None,
+        None,
+        None,
+      ));
+
+      // Conformer Depthwise Conv module (kernel = 5)
+      let t_dw_w = add_t(
+        &format!("l{l}_dw_w"),
+        "FLOAT16",
+        vec![1, 5, 1, 512],
+        TensorRole::Constant,
+        5120,
+      );
+      let t_dw = add_t(
+        &format!("l{l}_dw"),
+        "FLOAT32",
+        vec![1, 25, 512],
+        TensorRole::Activation,
+        0,
+      );
+      let t_r3 = add_t(
+        &format!("l{l}_r3"),
+        "FLOAT32",
+        vec![1, 25, 512],
+        TensorRole::Activation,
+        0,
+      );
+      ops.push(mk_op(
+        ops.len(),
+        "DEPTHWISE_CONV_2D",
+        vec![t_r2, t_dw_w],
+        vec![t_dw],
+        None,
+        None,
+        None,
+      ));
+      ops.push(mk_op(
+        ops.len(),
+        "ADD",
+        vec![t_r2, t_dw],
+        vec![t_r3],
+        None,
+        None,
+        None,
+      ));
+
+      // FFN2
+      let t_up2 = add_t(
+        &format!("l{l}_ffn2_up"),
+        "FLOAT32",
+        vec![1, 25, 2048],
+        TensorRole::Activation,
+        0,
+      );
+      let t_act2 = add_t(
+        &format!("l{l}_ffn2_act"),
+        "FLOAT32",
+        vec![1, 25, 2048],
+        TensorRole::Activation,
+        0,
+      );
+      let t_dn2 = add_t(
+        &format!("l{l}_ffn2_dn"),
+        "FLOAT32",
+        vec![1, 25, 512],
+        TensorRole::Activation,
+        0,
+      );
+      let t_r4 = add_t(
+        &format!("l{l}_r4"),
+        "FLOAT32",
+        vec![1, 25, 512],
+        if l == 1 {
+          TensorRole::GraphOutput
+        } else {
+          TensorRole::Activation
+        },
+        0,
+      );
+      ops.push(mk_op(
+        ops.len(),
+        "FULLY_CONNECTED",
+        vec![t_r3, t_up_w],
+        vec![t_up2],
+        None,
+        None,
+        None,
+      ));
+      ops.push(mk_op(
+        ops.len(),
+        "GELU",
+        vec![t_up2],
+        vec![t_act2],
+        None,
+        None,
+        None,
+      ));
+      ops.push(mk_op(
+        ops.len(),
+        "FULLY_CONNECTED",
+        vec![t_act2, t_dn_w],
+        vec![t_dn2],
+        None,
+        None,
+        None,
+      ));
+      ops.push(mk_op(
+        ops.len(),
+        "ADD",
+        vec![t_r3, t_dn2],
+        vec![t_r4],
+        None,
+        None,
+        None,
+      ));
+      cur = t_r4;
+    }
+
+    for op in &ops {
+      for &ti in op.inputs.iter().flatten() {
+        tensors[ti].consumer_ops.push(op.index);
+      }
+      for &ti in op.outputs.iter().flatten() {
+        tensors[ti].producer_op = Some(op.index);
+      }
+    }
+
+    ModelDag {
+      section_index: Some(1),
+      model_type: Some("tf_lite_audio_encoder_hw".to_owned()),
+      backend_constraint: Some("gpu".to_owned()),
+      tflite_version: 3,
+      description: None,
+      metadata: Vec::new(),
+      signatures: vec![SignatureInfo {
+        signature_key: "encode_audio".to_owned(),
+        subgraph_index: 0,
+        inputs: vec![SignaturePort {
+          name: "audio_mel".to_owned(),
+          tensor_index: t_mel,
+        }],
+        outputs: vec![SignaturePort {
+          name: "audio_features".to_owned(),
+          tensor_index: cur,
+        }],
+      }],
+      external_buffer_groups: Vec::new(),
+      operator_histogram: BTreeMap::new(),
+      weight_summary: WeightSummary::default(),
+      state_feedback_edges: Vec::new(),
+      subgraph_call_edges: Vec::new(),
+      subgraphs: vec![SubgraphDag {
+        index: 0,
+        name: Some("encode_audio".to_owned()),
+        signature_keys: vec!["encode_audio".to_owned()],
+        inputs: vec![t_mel],
+        outputs: vec![cur],
+        tensors,
+        operators: ops,
+        edges: Vec::new(),
+      }],
+    }
+  };
+
+  // 2. AudioAdapter: AVERAGE_POOL_2D + RMSNorm + 2 FC projections (512 -> 1024 -> 2048) with GELU.
+  let audio_adapter = {
+    let mut tensors = Vec::new();
+    let mut ops = Vec::new();
+    tensors.push(mk_tensor(
+      0,
+      "in",
+      "FLOAT32",
+      vec![1, 25, 512],
+      TensorRole::GraphInput,
+      None,
+      TensorStorage::None,
+      None,
+    ));
+    tensors.push(mk_tensor(
+      1,
+      "pooled",
+      "FLOAT32",
+      vec![1, 12, 512],
+      TensorRole::Activation,
+      None,
+      TensorStorage::None,
+      None,
+    ));
+    tensors.push(mk_tensor(
+      2,
+      "normed",
+      "FLOAT32",
+      vec![1, 12, 512],
+      TensorRole::Activation,
+      None,
+      TensorStorage::None,
+      None,
+    ));
+    tensors.push(mk_tensor(
+      3,
+      "w0",
+      "INT8",
+      vec![1024, 512],
+      TensorRole::Constant,
+      None,
+      TensorStorage::Inline {
+        buffer_index: 1,
+        size_bytes: 524_288,
+      },
+      None,
+    ));
+    tensors.push(mk_tensor(
+      4,
+      "h0",
+      "FLOAT32",
+      vec![1, 12, 1024],
+      TensorRole::Activation,
+      None,
+      TensorStorage::None,
+      None,
+    ));
+    tensors.push(mk_tensor(
+      5,
+      "act",
+      "FLOAT32",
+      vec![1, 12, 1024],
+      TensorRole::Activation,
+      None,
+      TensorStorage::None,
+      None,
+    ));
+    tensors.push(mk_tensor(
+      6,
+      "w1",
+      "INT8",
+      vec![2048, 1024],
+      TensorRole::Constant,
+      None,
+      TensorStorage::Inline {
+        buffer_index: 2,
+        size_bytes: 2_097_152,
+      },
+      None,
+    ));
+    tensors.push(mk_tensor(
+      7,
+      "out",
+      "FLOAT32",
+      vec![1, 12, 2048],
+      TensorRole::GraphOutput,
+      None,
+      TensorStorage::None,
+      None,
+    ));
+
+    ops.push(mk_op(
+      0,
+      "AVERAGE_POOL_2D",
+      vec![0],
+      vec![1],
+      None,
+      None,
+      None,
+    ));
+    ops.push(mk_op(
+      1,
+      "STABLEHLO_COMPOSITE",
+      vec![1],
+      vec![2],
+      Some(CompositeInfo {
+        name: "odml.rms_norm".to_owned(),
+        decomposition_subgraph_index: None,
+        version: 1,
+        attributes: None,
+      }),
+      None,
+      None,
+    ));
+    ops.push(mk_op(
+      2,
+      "FULLY_CONNECTED",
+      vec![2, 3],
+      vec![4],
+      None,
+      None,
+      None,
+    ));
+    ops.push(mk_op(3, "GELU", vec![4], vec![5], None, None, None));
+    ops.push(mk_op(
+      4,
+      "FULLY_CONNECTED",
+      vec![5, 6],
+      vec![7],
+      None,
+      None,
+      None,
+    ));
+
+    ModelDag {
+      section_index: Some(2),
+      model_type: Some("tf_lite_audio_adapter".to_owned()),
+      backend_constraint: Some("gpu".to_owned()),
+      tflite_version: 3,
+      description: None,
+      metadata: Vec::new(),
+      signatures: vec![SignatureInfo {
+        signature_key: "adapt_audio".to_owned(),
+        subgraph_index: 0,
+        inputs: vec![SignaturePort {
+          name: "features".to_owned(),
+          tensor_index: 0,
+        }],
+        outputs: vec![SignaturePort {
+          name: "embeddings".to_owned(),
+          tensor_index: 7,
+        }],
+      }],
+      external_buffer_groups: Vec::new(),
+      operator_histogram: BTreeMap::new(),
+      weight_summary: WeightSummary::default(),
+      state_feedback_edges: Vec::new(),
+      subgraph_call_edges: Vec::new(),
+      subgraphs: vec![SubgraphDag {
+        index: 0,
+        name: Some("adapt_audio".to_owned()),
+        signature_keys: vec!["adapt_audio".to_owned()],
+        inputs: vec![0],
+        outputs: vec![7],
+        tensors,
+        operators: ops,
+        edges: Vec::new(),
+      }],
+    }
+  };
+
+  // 3. MTP Drafter: fusion FC (1024 -> 512) + 1 Transformer layer + LM head (16384 x 512).
+  let mtp_model = {
+    let mut tensors = Vec::new();
+    let mut ops = Vec::new();
+    tensors.push(mk_tensor(
+      0,
+      "hidden_and_emb",
+      "FLOAT32",
+      vec![1, 1, 1024],
+      TensorRole::GraphInput,
+      None,
+      TensorStorage::None,
+      None,
+    ));
+    tensors.push(mk_tensor(
+      1,
+      "fusion_w",
+      "INT8",
+      vec![512, 1024],
+      TensorRole::Constant,
+      None,
+      TensorStorage::Inline {
+        buffer_index: 1,
+        size_bytes: 524_288,
+      },
+      None,
+    ));
+    tensors.push(mk_tensor(
+      2,
+      "h0",
+      "FLOAT32",
+      vec![1, 1, 512],
+      TensorRole::Activation,
+      None,
+      TensorStorage::None,
+      None,
+    ));
+    tensors.push(mk_tensor(
+      3,
+      "q_t",
+      "FLOAT32",
+      vec![1, 1, 8, 64],
+      TensorRole::Activation,
+      None,
+      TensorStorage::None,
+      None,
+    ));
+    tensors.push(mk_tensor(
+      4,
+      "attn_out",
+      "FLOAT32",
+      vec![1, 1, 512],
+      TensorRole::Activation,
+      None,
+      TensorStorage::None,
+      None,
+    ));
+    tensors.push(mk_tensor(
+      5,
+      "h1",
+      "FLOAT32",
+      vec![1, 1, 512],
+      TensorRole::Activation,
+      None,
+      TensorStorage::None,
+      None,
+    ));
+    tensors.push(mk_tensor(
+      6,
+      "ffn_w",
+      "INT8",
+      vec![512, 1024],
+      TensorRole::Constant,
+      None,
+      TensorStorage::Inline {
+        buffer_index: 2,
+        size_bytes: 524_288,
+      },
+      None,
+    ));
+    tensors.push(mk_tensor(
+      7,
+      "ffn_out",
+      "FLOAT32",
+      vec![1, 1, 512],
+      TensorRole::Activation,
+      None,
+      TensorStorage::None,
+      None,
+    ));
+    tensors.push(mk_tensor(
+      8,
+      "h2",
+      "FLOAT32",
+      vec![1, 1, 512],
+      TensorRole::Activation,
+      None,
+      TensorStorage::None,
+      None,
+    ));
+    tensors.push(mk_tensor(
+      9,
+      "head_w",
+      "INT4",
+      vec![16_384, 512],
+      TensorRole::Constant,
+      None,
+      TensorStorage::Inline {
+        buffer_index: 3,
+        size_bytes: 4_194_304,
+      },
+      None,
+    ));
+    tensors.push(mk_tensor(
+      10,
+      "logits",
+      "FLOAT32",
+      vec![1, 1, 16_384],
+      TensorRole::GraphOutput,
+      None,
+      TensorStorage::None,
+      None,
+    ));
+
+    ops.push(mk_op(
+      0,
+      "FULLY_CONNECTED",
+      vec![0, 1],
+      vec![2],
+      None,
+      None,
+      None,
+    ));
+    ops.push(mk_op(1, "RESHAPE", vec![2], vec![3], None, None, None));
+    ops.push(mk_op(
+      2,
+      "STABLEHLO_COMPOSITE",
+      vec![3],
+      vec![4],
+      Some(CompositeInfo {
+        name: "odml.scaled_dot_product_attention".to_owned(),
+        decomposition_subgraph_index: None,
+        version: 1,
+        attributes: None,
+      }),
+      None,
+      None,
+    ));
+    ops.push(mk_op(3, "ADD", vec![2, 4], vec![5], None, None, None));
+    ops.push(mk_op(
+      4,
+      "STABLEHLO_COMPOSITE",
+      vec![5, 6],
+      vec![7],
+      Some(CompositeInfo {
+        name: "odml.swiglu".to_owned(),
+        decomposition_subgraph_index: None,
+        version: 1,
+        attributes: None,
+      }),
+      None,
+      None,
+    ));
+    ops.push(mk_op(5, "ADD", vec![5, 7], vec![8], None, None, None));
+    ops.push(mk_op(
+      6,
+      "FULLY_CONNECTED",
+      vec![8, 9],
+      vec![10],
+      None,
+      None,
+      None,
+    ));
+
+    for op in &ops {
+      for &ti in op.inputs.iter().flatten() {
+        tensors[ti].consumer_ops.push(op.index);
+      }
+      for &ti in op.outputs.iter().flatten() {
+        tensors[ti].producer_op = Some(op.index);
+      }
+    }
+
+    ModelDag {
+      section_index: Some(3),
+      model_type: Some("tf_lite_mtp_drafter".to_owned()),
+      backend_constraint: Some("gpu".to_owned()),
+      tflite_version: 3,
+      description: None,
+      metadata: Vec::new(),
+      signatures: vec![SignatureInfo {
+        signature_key: "decode".to_owned(),
+        subgraph_index: 0,
+        inputs: vec![SignaturePort {
+          name: "hidden_and_emb".to_owned(),
+          tensor_index: 0,
+        }],
+        outputs: vec![SignaturePort {
+          name: "logits".to_owned(),
+          tensor_index: 10,
+        }],
+      }],
+      external_buffer_groups: Vec::new(),
+      operator_histogram: BTreeMap::new(),
+      weight_summary: WeightSummary::default(),
+      state_feedback_edges: Vec::new(),
+      subgraph_call_edges: Vec::new(),
+      subgraphs: vec![SubgraphDag {
+        index: 0,
+        name: Some("decode".to_owned()),
+        signature_keys: vec!["decode".to_owned()],
+        inputs: vec![0],
+        outputs: vec![10],
+        tensors,
+        operators: ops,
+        edges: Vec::new(),
+      }],
+    }
+  };
+
+  let dag = ContainerDag {
+    format_version: FormatVersion {
+      major: 1,
+      minor: 9,
+      patch: 0,
+    },
+    file_size: 16 * 1024 * 1024,
+    header_end_offset: 512,
+    system_metadata: BTreeMap::new(),
+    sections: Vec::new(),
+    weight_sections: Vec::new(),
+    llm_metadata: None,
+    executor_metadata: None,
+    tokenizer: None,
+    sha256_checks: None,
+    models: vec![audio_model, audio_adapter, mtp_model],
+  };
+
+  let report = analyze_architecture(&dag);
+
+  let aud = report
+    .audio_encoder
+    .as_ref()
+    .expect("audio_encoder recovered");
+  assert_eq!(aud.kind, AudioEncoderKind::Conformer);
+  assert_eq!(aud.num_layers, 2);
+  assert_eq!(aud.hidden_size, Some(512));
+  assert_eq!(aud.num_heads, Some(8));
+  assert_eq!(aud.head_dim, Some(64));
+  assert_eq!(aud.ffn_dim, Some(2048));
+  assert_eq!(aud.conv_kernel_size, Some(5));
+  assert_eq!(aud.subsampling_conv_layers, 2);
+  assert_eq!(aud.norm_kind, Some(NormKind::RmsNorm));
+  assert_eq!(aud.adapter_section_index, Some(2));
+  assert_eq!(aud.adapter_output_shape, Some(vec![1, 12, 2048]));
+  assert!(aud.layers[0].ffn1_op_range.is_some());
+  assert!(aud.layers[0].attn_op_range.is_some());
+  assert!(aud.layers[0].conv_op_range.is_some());
+  assert!(aud.layers[0].ffn2_op_range.is_some());
+  assert_eq!(aud.layers[0].conv_kernel, Some(5));
+
+  let mtp = report.mtp_drafter.as_ref().expect("mtp_drafter recovered");
+  assert_eq!(mtp.num_layers, 1);
+  assert_eq!(mtp.hidden_size, Some(512));
+  assert_eq!(mtp.vocab_size, Some(16_384));
+  assert_eq!(mtp.fusion_projections.len(), 1);
+  assert_eq!(mtp.fusion_projections[0].weight_shape, vec![512, 1024]);
+  assert!(mtp.head.is_some());
+
+  assert_eq!(report.adapters.len(), 1);
+  let adp = &report.adapters[0];
+  assert_eq!(adp.role, ComponentRole::AudioAdapter);
+  assert_eq!(adp.input_dim, Some(512));
+  assert_eq!(adp.output_dim, Some(2048));
+  assert_eq!(adp.pooling_ops, vec!["AVERAGE_POOL_2D".to_owned()]);
+  assert_eq!(adp.activation.as_deref(), Some("gelu"));
+  assert_eq!(adp.norms.len(), 1);
+  assert_eq!(adp.projections.len(), 2);
+
+  // Verify terminal report and Model Explorer JSON include the new blocks cleanly.
+  let txt = crate::export::format_architecture_report(
+    &report,
+    &crate::export::ArchSummaryOptions::default(),
+  );
+  assert!(txt.contains("Audio Encoder (Section #1 | backend=gpu | Conformer"));
+  assert!(txt.contains("conv_kernel=5 | subsampling_convs=2"));
+  assert!(txt.contains("MTP Speculative Drafter (Section #3 | backend=gpu"));
+  assert!(txt.contains("Multimodal Adapters:"));
+  assert!(txt.contains("AudioAdapter (Section #2 | backend=gpu"));
+
+  let model_refs: Vec<&ModelDag> = dag.models.iter().collect();
+  let me = crate::export::export_model_explorer_json(&report, &model_refs, Some("multimodal"));
+  let aud_graph = me
+    .graphs
+    .iter()
+    .find(|g| g.id == "tf_lite_audio_encoder_hw_sec1")
+    .expect("audio graph");
+  assert!(
+    aud_graph
+      .nodes
+      .iter()
+      .any(|n| n.namespace == "audio_encoder/layer_00/conv")
+  );
+  let mtp_graph = me
+    .graphs
+    .iter()
+    .find(|g| g.id == "tf_lite_mtp_drafter_sec3")
+    .expect("mtp graph");
+  assert!(
+    mtp_graph
+      .nodes
+      .iter()
+      .any(|n| n.namespace == "mtp_drafter/layer_00/mixer")
+  );
+}

@@ -18,10 +18,11 @@ use memmap2::MmapOptions;
 
 pub use crate::arch::{
   ActivationPeakEstimate, ArchLlmMetadataSummary, ArchOptions, ArchitectureReport,
-  ComponentMemoryEntry, ComponentRole, ComponentSummary, ContextMemoryPoint, EmbeddingSource,
-  FfnBlock, FfnKind, GatedDeltaInfo, InterLayerBlock, InterLayerKind, KvCacheInfo,
-  LanguageModelArch, LayerScheduleRun, LmHeadInfo, MemoryFootprintEstimate, MixerBlock, MixerKind,
-  ModelDimensions, MoeInfo, NormInfo, NormKind, NormPlacement, PerLayerEmbedderArch, PipelineEdge,
+  AudioEncoderArch, AudioEncoderKind, AudioLayerArch, ComponentMemoryEntry, ComponentRole,
+  ComponentSummary, ContextMemoryPoint, EmbeddingSource, FfnBlock, FfnKind, GatedDeltaInfo,
+  InterLayerBlock, InterLayerKind, KvCacheInfo, LanguageModelArch, LayerScheduleRun, LmHeadInfo,
+  MemoryFootprintEstimate, MixerBlock, MixerKind, ModelDimensions, MoeInfo, MtpDrafterArch,
+  MultimodalAdapterArch, NormInfo, NormKind, NormPlacement, PerLayerEmbedderArch, PipelineEdge,
   ProjectionInfo, QsaIndexerInfo, QuantBucket, QuantizationSummary, ResidualStreamInfo,
   ResidualStreamKind, RopeInfo, SharedExpertInfo, SpecialOperatorSummary, StateMemorySummary,
   StemInfo, SystemPipeline, TransformerLayerArch, UnselectedComponentVariant, VisionEncoderArch,
@@ -54,8 +55,8 @@ pub use crate::export::{
   format_architecture_report, render_architecture_html,
 };
 pub use crate::hf_config::{
-  ConfigReconciliation, HfModelConfig, HfTextConfig, HfVisionConfig, ReconciliationItem,
-  ReconciliationStatus, load_hf_config, parse_hf_config_str, reconcile_config,
+  ConfigReconciliation, HfAudioConfig, HfModelConfig, HfTextConfig, HfVisionConfig,
+  ReconciliationItem, ReconciliationStatus, load_hf_config, parse_hf_config_str, reconcile_config,
 };
 pub use crate::proto::{
   AttentionMaskSettingsInfo, AudioPreprocessorInfo, ChannelInfo, ExecutorMetadataInfo,

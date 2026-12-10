@@ -1,5 +1,6 @@
 mod lm;
 mod memory;
+mod multimodal;
 mod pipeline;
 mod quant;
 mod types;
@@ -15,6 +16,7 @@ pub use types::*;
 
 use lm::analyze_language_model;
 use memory::estimate_memory_footprint;
+use multimodal::{analyze_audio_encoder, analyze_mtp_drafter, analyze_multimodal_adapter};
 use pipeline::{
   backend_matches, collect_default_unselected_variants, collect_same_role_siblings,
   find_model_by_role, infer_pipeline_edges,
@@ -211,8 +213,28 @@ fn build_architecture_report(
   let vision_encoder = find_model_by_role(active_models, ComponentRole::VisionEncoder)
     .and_then(|m| analyze_vision_encoder(m, vision_adapter));
 
+  let audio_frontend = find_model_by_role(active_models, ComponentRole::AudioFrontend);
+  let audio_adapter = find_model_by_role(active_models, ComponentRole::AudioAdapter);
+  let audio_encoder = find_model_by_role(active_models, ComponentRole::AudioEncoder)
+    .and_then(|m| analyze_audio_encoder(m, audio_frontend, audio_adapter));
+
   let per_layer_embedder = find_model_by_role(active_models, ComponentRole::PerLayerEmbedder)
     .map(analyze_per_layer_embedder);
+
+  let mtp_drafter =
+    find_model_by_role(active_models, ComponentRole::MtpDrafter).and_then(analyze_mtp_drafter);
+
+  let mut adapters = Vec::new();
+  if let Some(va) = vision_adapter
+    && let Some(parsed) = analyze_multimodal_adapter(va, ComponentRole::VisionAdapter)
+  {
+    adapters.push(parsed);
+  }
+  if let Some(aa) = audio_adapter
+    && let Some(parsed) = analyze_multimodal_adapter(aa, ComponentRole::AudioAdapter)
+  {
+    adapters.push(parsed);
+  }
 
   let memory_estimate = estimate_memory_footprint(
     &pipeline.components,
@@ -232,7 +254,10 @@ fn build_architecture_report(
     unselected_variants,
     language_model,
     vision_encoder,
+    audio_encoder,
     per_layer_embedder,
+    mtp_drafter,
+    adapters,
     quantization_summary,
     memory_estimate,
     config_reconciliation: None,
@@ -242,8 +267,8 @@ fn build_architecture_report(
 /// Analyzes a standalone TFLite [`ModelDag`] (without an outer `.litertlm` container).
 pub fn analyze_standalone_model(model: &ModelDag) -> ArchitectureReport {
   let (components, quantization_summary) = build_components_and_quant_summary(&[model], &[]);
-  let is_explicit_vision = ComponentRole::from_model_type(model.model_type.as_deref())
-    == ComponentRole::VisionEncoder
+  let role = ComponentRole::from_model_type(model.model_type.as_deref());
+  let is_explicit_vision = role == ComponentRole::VisionEncoder
     || model.signatures.iter().any(|s| {
       s.signature_key.to_ascii_lowercase().contains("vision")
         || s
@@ -251,16 +276,52 @@ pub fn analyze_standalone_model(model: &ModelDag) -> ArchitectureReport {
           .iter()
           .any(|p| matches!(p.name.as_str(), "images" | "pixel_values"))
     });
-  let (language_model, vision_encoder) = if is_explicit_vision {
-    (None, analyze_vision_encoder(model, None))
-  } else {
-    let lm = analyze_language_model(model, None);
-    let vis = if lm.as_ref().is_none_or(|m| m.layers.is_empty()) {
-      analyze_vision_encoder(model, None)
-    } else {
-      None
-    };
-    (lm, vis)
+  let is_explicit_audio = role == ComponentRole::AudioEncoder
+    || model.signatures.iter().any(|s| {
+      let k = s.signature_key.to_ascii_lowercase();
+      k.contains("audio")
+        || s.inputs.iter().any(|p| {
+          matches!(
+            p.name.as_str(),
+            "audio_mel" | "mel_spectrogram" | "input_features"
+          )
+        })
+    });
+
+  let (language_model, vision_encoder, audio_encoder, mtp_drafter, adapters) = match role {
+    ComponentRole::MtpDrafter => (None, None, None, analyze_mtp_drafter(model), Vec::new()),
+    ComponentRole::VisionAdapter | ComponentRole::AudioAdapter => (
+      None,
+      None,
+      None,
+      None,
+      analyze_multimodal_adapter(model, role)
+        .into_iter()
+        .collect(),
+    ),
+    _ if is_explicit_audio => (
+      None,
+      None,
+      analyze_audio_encoder(model, None, None),
+      None,
+      Vec::new(),
+    ),
+    _ if is_explicit_vision => (
+      None,
+      analyze_vision_encoder(model, None),
+      None,
+      None,
+      Vec::new(),
+    ),
+    _ => {
+      let lm = analyze_language_model(model, None);
+      let vis = if lm.as_ref().is_none_or(|m| m.layers.is_empty()) {
+        analyze_vision_encoder(model, None)
+      } else {
+        None
+      };
+      (lm, vis, None, None, Vec::new())
+    }
   };
 
   let memory_estimate = estimate_memory_footprint(
@@ -288,7 +349,10 @@ pub fn analyze_standalone_model(model: &ModelDag) -> ArchitectureReport {
     unselected_variants: Vec::new(),
     language_model,
     vision_encoder,
+    audio_encoder,
     per_layer_embedder: None,
+    mtp_drafter,
+    adapters,
     quantization_summary,
     memory_estimate,
     config_reconciliation: None,

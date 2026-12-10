@@ -975,9 +975,11 @@
         const comps = (REPORT.pipeline && REPORT.pipeline.components) || [];
         const lmLayers = (REPORT.language_model && REPORT.language_model.layers) || [];
         const visLayers = (REPORT.vision_encoder && REPORT.vision_encoder.layers) || [];
+        const audLayers = (REPORT.audio_encoder && REPORT.audio_encoder.layers) || [];
+        const mtpLayers = (REPORT.mtp_drafter && REPORT.mtp_drafter.layers) || [];
         const items = [
           { id: "pipeline", label: "System Pipeline (L1)", count: String(comps.length) },
-          { id: "layers", label: "Layer Schedule (L2)", count: String(lmLayers.length + visLayers.length) },
+          { id: "layers", label: "Layer Schedule (L2)", count: String(lmLayers.length + visLayers.length + audLayers.length + mtpLayers.length) },
           { id: "dag", label: "Op DAG Explorer (L3)", count: String(GRAPHS.length) },
           { id: "quant", label: "Quant & Memory", count: String(((REPORT.quantization_summary && REPORT.quantization_summary.buckets) || []).length) },
           { id: "meta", label: "Metadata & HF Diff", count: REPORT.config_reconciliation ? String(REPORT.config_reconciliation.divergences) + " diff" : "" },
@@ -1020,6 +1022,12 @@
         }
         if (REPORT.vision_encoder) {
           addKv("Vision ViT", REPORT.vision_encoder.num_layers + "L");
+        }
+        if (REPORT.audio_encoder) {
+          addKv("Audio enc", REPORT.audio_encoder.num_layers + "L (" + REPORT.audio_encoder.kind + ")");
+        }
+        if (REPORT.mtp_drafter) {
+          addKv("MTP drafter", REPORT.mtp_drafter.num_layers + "L");
         }
 
         const compBox = document.getElementById("sidebar-components");
@@ -1441,6 +1449,9 @@
       function renderLayersView(main) {
         const lm = REPORT.language_model;
         const vis = REPORT.vision_encoder;
+        const aud = REPORT.audio_encoder;
+        const mtp = REPORT.mtp_drafter;
+        const adapters = REPORT.adapters || [];
         const q = state.search.trim().toLowerCase();
 
         if (lm) {
@@ -1571,7 +1582,115 @@
           ]));
         }
 
-        if (!lm && !vis) {
+        if (aud) {
+          const agIdx = findGraphForSection(aud.section_index, "audio_encoder");
+          const tbody = el("tbody");
+          for (const al of aud.layers || []) {
+            tbody.appendChild(el("tr", { class: "clickable" }, [
+              el("td", { class: "mono", text: "Aud L" + al.layer_index }),
+              el("td", { class: "mono", text: al.ffn1_op_range ? "[" + al.ffn1_op_range[0] + ".." + al.ffn1_op_range[1] + ")" : "-" }),
+              el("td", { class: "mono", text: al.attn_op_range ? "[" + al.attn_op_range[0] + ".." + al.attn_op_range[1] + ")" : "-" }),
+              el("td", { class: "mono", text: al.conv_op_range ? "[" + al.conv_op_range[0] + ".." + al.conv_op_range[1] + ")" + (al.conv_kernel ? " k=" + al.conv_kernel : "") : "-" }),
+              el("td", { class: "mono", text: al.ffn2_op_range ? "[" + al.ffn2_op_range[0] + ".." + al.ffn2_op_range[1] + ")" : "-" }),
+              el("td", {}, [
+                agIdx >= 0 ? el("button", {
+                  type: "button",
+                  class: "btn small",
+                  text: "Zoom L3",
+                  onclick: () => openDagSlice(agIdx, aud.canonical_subgraph, al.op_range[0], al.op_range[1], "Audio Layer " + al.layer_index, false),
+                }) : null,
+              ]),
+            ]));
+          }
+          main.appendChild(el("section", { class: "panel" }, [
+            el("div", { class: "panel-header" }, [
+              el("h2", { class: "panel-title", text: "Audio Encoder (" + aud.kind + ", " + aud.num_layers + " layers, hidden=" + (aud.hidden_size || "-") + ", conv_k=" + (aud.conv_kernel_size || "-") + ")" }),
+            ]),
+            el("div", { class: "table-wrap" }, [
+              el("table", {}, [
+                el("thead", {}, [el("tr", {}, [
+                  el("th", { text: "Layer" }),
+                  el("th", { text: "FFN1" }),
+                  el("th", { text: "Attention" }),
+                  el("th", { text: "Conv" }),
+                  el("th", { text: "FFN2" }),
+                  el("th", { text: "Drill-down" }),
+                ])]),
+                tbody,
+              ]),
+            ]),
+          ]));
+        }
+
+        if (mtp) {
+          const mgIdx = findGraphForSection(mtp.section_index, "mtp_drafter");
+          const tbody = el("tbody");
+          for (const ml of mtp.layers || []) {
+            tbody.appendChild(el("tr", { class: "clickable" }, [
+              el("td", { class: "mono", text: "MTP L" + ml.layer_index }),
+              el("td", {}, [el("span", { class: "badge", text: ml.pattern_tag })]),
+              el("td", { class: "num", text: fmtBytes(ml.weight_bytes) }),
+              el("td", { class: "mono", text: "[" + ml.op_range[0] + ".." + ml.op_range[1] + ")" }),
+              el("td", {}, [
+                mgIdx >= 0 ? el("button", {
+                  type: "button",
+                  class: "btn small",
+                  text: "Zoom L3",
+                  onclick: () => openDagSlice(mgIdx, mtp.canonical_subgraph, ml.op_range[0], ml.op_range[1], "MTP Layer " + ml.layer_index, false),
+                }) : null,
+              ]),
+            ]));
+          }
+          main.appendChild(el("section", { class: "panel" }, [
+            el("div", { class: "panel-header" }, [
+              el("h2", { class: "panel-title", text: "MTP Speculative Drafter (" + mtp.num_layers + " layers, fusion_projs=" + (mtp.fusion_projections || []).length + ")" }),
+            ]),
+            el("div", { class: "table-wrap" }, [
+              el("table", {}, [
+                el("thead", {}, [el("tr", {}, [
+                  el("th", { text: "Layer" }),
+                  el("th", { text: "Pattern" }),
+                  el("th", { class: "num", text: "Weights" }),
+                  el("th", { text: "Op anchor" }),
+                  el("th", { text: "Drill-down" }),
+                ])]),
+                tbody,
+              ]),
+            ]),
+          ]));
+        }
+
+        if (adapters.length > 0) {
+          const tbody = el("tbody");
+          for (const adp of adapters) {
+            tbody.appendChild(el("tr", {}, [
+              el("td", { text: fmtRole(adp.role) }),
+              el("td", { class: "mono", text: (adp.input_dim || "-") + " -> " + (adp.output_dim || "-") }),
+              el("td", { class: "mono", text: adp.activation || "-" }),
+              el("td", { class: "mono", text: (adp.pooling_ops || []).join(", ") || "-" }),
+              el("td", { class: "num", text: String((adp.projections || []).length) }),
+              el("td", { class: "num", text: fmtBytes(adp.weight_bytes) }),
+            ]));
+          }
+          main.appendChild(el("section", { class: "panel" }, [
+            el("div", { class: "panel-header" }, [el("h2", { class: "panel-title", text: "Multimodal Adapters" })]),
+            el("div", { class: "table-wrap" }, [
+              el("table", {}, [
+                el("thead", {}, [el("tr", {}, [
+                  el("th", { text: "Adapter" }),
+                  el("th", { text: "Dims" }),
+                  el("th", { text: "Activation" }),
+                  el("th", { text: "Pooling" }),
+                  el("th", { class: "num", text: "Projections" }),
+                  el("th", { class: "num", text: "Weights" }),
+                ])]),
+                tbody,
+              ]),
+            ]),
+          ]));
+        }
+
+        if (!lm && !vis && !aud && !mtp && adapters.length === 0) {
           main.appendChild(el("div", { class: "panel" }, [
             el("div", { class: "panel-body", text: "No Transformer layers were recovered for this model. Use the Op DAG Explorer (L3) to inspect raw subgraphs directly." }),
           ]));

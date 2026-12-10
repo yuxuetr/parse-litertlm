@@ -49,8 +49,14 @@ pub struct ArchitectureReport {
   pub language_model: Option<LanguageModelArch>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub vision_encoder: Option<VisionEncoderArch>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub audio_encoder: Option<AudioEncoderArch>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub per_layer_embedder: Option<PerLayerEmbedderArch>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub mtp_drafter: Option<MtpDrafterArch>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub adapters: Vec<MultimodalAdapterArch>,
   pub quantization_summary: QuantizationSummary,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub memory_estimate: Option<MemoryFootprintEstimate>,
@@ -726,6 +732,124 @@ pub struct PerLayerEmbedderArch {
   #[serde(skip_serializing_if = "Option::is_none")]
   pub ngram_window: Option<usize>,
   pub num_lookup_tables: usize,
+  pub weight_bytes: u64,
+  pub estimated_params: u64,
+}
+
+/// High-level neural architecture family of an audio encoder component.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AudioEncoderKind {
+  Conformer,
+  Transformer,
+  Unknown,
+}
+
+/// Recovered single layer inside an audio encoder (Conformer or Transformer).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AudioLayerArch {
+  pub layer_index: usize,
+  pub op_range: (usize, usize),
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub ffn1_op_range: Option<(usize, usize)>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub attn_op_range: Option<(usize, usize)>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub conv_op_range: Option<(usize, usize)>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub ffn2_op_range: Option<(usize, usize)>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub conv_kernel: Option<usize>,
+}
+
+/// Recovered structure of a bundled Audio Encoder (`tf_lite_audio_encoder_hw`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AudioEncoderArch {
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub section_index: Option<usize>,
+  pub canonical_signature: String,
+  pub canonical_subgraph: usize,
+  pub kind: AudioEncoderKind,
+  pub num_layers: usize,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub hidden_size: Option<usize>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub num_heads: Option<usize>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub head_dim: Option<usize>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub ffn_dim: Option<usize>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub conv_kernel_size: Option<usize>,
+  pub subsampling_conv_layers: usize,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub norm_kind: Option<NormKind>,
+  pub has_relative_or_rotary_pos: bool,
+  #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+  pub input_shapes: BTreeMap<String, Vec<i32>>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub output_shape: Option<Vec<i32>>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub frontend_section_index: Option<usize>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub adapter_section_index: Option<usize>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub adapter_output_shape: Option<Vec<i32>>,
+  pub layers: Vec<AudioLayerArch>,
+  pub weight_bytes: u64,
+  pub estimated_params: u64,
+}
+
+/// Recovered structure of a Multi-Token Prediction speculative drafter (`tf_lite_mtp_drafter`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MtpDrafterArch {
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub section_index: Option<usize>,
+  pub canonical_signature: String,
+  pub canonical_subgraph: usize,
+  pub num_layers: usize,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub hidden_size: Option<usize>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub vocab_size: Option<usize>,
+  #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+  pub input_shapes: BTreeMap<String, Vec<i32>>,
+  #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+  pub output_shapes: BTreeMap<String, Vec<i32>>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub fusion_projections: Vec<ProjectionInfo>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub layers: Vec<TransformerLayerArch>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub head: Option<LmHeadInfo>,
+  pub weight_bytes: u64,
+  pub estimated_params: u64,
+}
+
+/// Recovered projection/pooling block structure for a multimodal adapter (`VisionAdapter` / `AudioAdapter`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MultimodalAdapterArch {
+  pub role: ComponentRole,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub section_index: Option<usize>,
+  pub canonical_signature: String,
+  pub canonical_subgraph: usize,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub input_shape: Option<Vec<i32>>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub output_shape: Option<Vec<i32>>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub input_dim: Option<usize>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub output_dim: Option<usize>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub pooling_ops: Vec<String>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub activation: Option<String>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub norms: Vec<NormInfo>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub projections: Vec<ProjectionInfo>,
   pub weight_bytes: u64,
   pub estimated_params: u64,
 }

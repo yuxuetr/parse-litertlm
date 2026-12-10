@@ -54,6 +54,8 @@ pub struct HfModelConfig {
   pub model_type: Option<String>,
   pub text: HfTextConfig,
   pub vision: Option<HfVisionConfig>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub audio: Option<HfAudioConfig>,
 }
 
 /// Normalized text/backbone configuration fields.
@@ -95,6 +97,18 @@ pub struct HfVisionConfig {
   pub patch_size: Option<usize>,
   pub spatial_merge_size: Option<usize>,
   pub temporal_patch_size: Option<usize>,
+  pub out_hidden_size: Option<usize>,
+}
+
+/// Normalized audio encoder configuration fields (when `audio_config` is present).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HfAudioConfig {
+  pub num_layers: Option<usize>,
+  pub hidden_size: Option<usize>,
+  pub num_heads: Option<usize>,
+  pub conv_kernel_size: Option<usize>,
+  pub intermediate_size: Option<usize>,
+  pub input_feat_size: Option<usize>,
   pub out_hidden_size: Option<usize>,
 }
 
@@ -224,12 +238,41 @@ pub fn parse_hf_config_str(raw: &str, source_path: PathBuf) -> Result<HfModelCon
         .or_else(|| json_usize(v.get("projection_dim"))),
     });
 
+  let audio = root_obj
+    .get("audio_config")
+    .and_then(Value::as_object)
+    .map(|a| HfAudioConfig {
+      num_layers: json_usize(a.get("conf_num_hidden_layers"))
+        .or_else(|| json_usize(a.get("encoder_layers")))
+        .or_else(|| json_usize(a.get("num_hidden_layers")))
+        .or_else(|| json_usize(a.get("num_layers")))
+        .or_else(|| json_usize(a.get("depth"))),
+      hidden_size: json_usize(a.get("hidden_size"))
+        .or_else(|| json_usize(a.get("d_model")))
+        .or_else(|| json_usize(a.get("conf_hidden_size"))),
+      num_heads: json_usize(a.get("conf_num_attention_heads"))
+        .or_else(|| json_usize(a.get("encoder_attention_heads")))
+        .or_else(|| json_usize(a.get("num_attention_heads")))
+        .or_else(|| json_usize(a.get("num_heads"))),
+      conv_kernel_size: json_usize(a.get("conf_conv_kernel_size"))
+        .or_else(|| json_usize(a.get("conv_kernel_size"))),
+      intermediate_size: json_usize(a.get("conf_ffn_dim"))
+        .or_else(|| json_usize(a.get("encoder_ffn_dim")))
+        .or_else(|| json_usize(a.get("intermediate_size"))),
+      input_feat_size: json_usize(a.get("input_feat_size"))
+        .or_else(|| json_usize(a.get("num_mel_bins"))),
+      out_hidden_size: json_usize(a.get("output_proj_dims"))
+        .or_else(|| json_usize(a.get("out_hidden_size")))
+        .or_else(|| json_usize(a.get("projection_dim"))),
+    });
+
   Ok(HfModelConfig {
     source_path,
     architectures,
     model_type,
     text,
     vision,
+    audio,
   })
 }
 
@@ -401,6 +444,92 @@ pub fn reconcile_config(report: &ArchitectureReport, cfg: &HfModelConfig) -> Con
       )),
       note: Some(
         "config declares vision_config but .litertlm has no vision_encoder section".to_owned(),
+      ),
+    });
+  }
+
+  if let (Some(aud_bin), Some(aud_cfg)) = (&report.audio_encoder, &cfg.audio) {
+    compare_opt_usize(
+      &mut items,
+      "audio.num_layers",
+      Some(aud_bin.num_layers),
+      aud_cfg.num_layers,
+      None,
+    );
+    compare_opt_usize(
+      &mut items,
+      "audio.hidden_size",
+      aud_bin.hidden_size,
+      aud_cfg.hidden_size,
+      None,
+    );
+    compare_opt_usize(
+      &mut items,
+      "audio.num_heads",
+      aud_bin.num_heads,
+      aud_cfg.num_heads,
+      None,
+    );
+    compare_opt_usize(
+      &mut items,
+      "audio.conv_kernel_size",
+      aud_bin.conv_kernel_size,
+      aud_cfg.conv_kernel_size,
+      None,
+    );
+    compare_opt_usize(
+      &mut items,
+      "audio.intermediate_size",
+      aud_bin.ffn_dim,
+      aud_cfg.intermediate_size,
+      None,
+    );
+    let bin_mel_bins = report
+      .llm_metadata
+      .as_ref()
+      .and_then(|m| m.multimodal.as_ref())
+      .and_then(|mm| mm.audio.as_ref())
+      .and_then(|a| a.num_mel_bins)
+      .and_then(|v| usize::try_from(v).ok())
+      .or_else(|| {
+        aud_bin
+          .input_shapes
+          .values()
+          .find_map(|s| s.last().copied().and_then(|d| usize::try_from(d).ok()))
+      });
+    compare_opt_usize(
+      &mut items,
+      "audio.input_feat_size",
+      bin_mel_bins,
+      aud_cfg.input_feat_size,
+      None,
+    );
+    if let Some(out_h) = aud_cfg.out_hidden_size {
+      let bin_out = aud_bin
+        .adapter_output_shape
+        .as_ref()
+        .or(aud_bin.output_shape.as_ref())
+        .and_then(|s| s.last().copied())
+        .and_then(|d| usize::try_from(d).ok());
+      compare_opt_usize(
+        &mut items,
+        "audio.out_hidden_size",
+        bin_out,
+        Some(out_h),
+        None,
+      );
+    }
+  } else if let Some(aud_cfg) = &cfg.audio {
+    items.push(ReconciliationItem {
+      field: "audio_encoder".to_owned(),
+      status: ReconciliationStatus::Divergence,
+      binary_value: Some("absent".to_owned()),
+      config_value: Some(format!(
+        "present (layers={:?}, hidden={:?})",
+        aud_cfg.num_layers, aud_cfg.hidden_size
+      )),
+      note: Some(
+        "config declares audio_config but .litertlm has no audio_encoder section".to_owned(),
       ),
     });
   }
@@ -1307,7 +1436,10 @@ mod tests {
         special_operators: Vec::new(),
       }),
       vision_encoder: None,
+      audio_encoder: None,
       per_layer_embedder: None,
+      mtp_drafter: None,
+      adapters: Vec::new(),
       unselected_variants: Vec::new(),
       quantization_summary: QuantizationSummary::default(),
       memory_estimate: None,
@@ -1460,7 +1592,10 @@ mod tests {
         weight_bytes: 0,
         estimated_params: 0,
       }),
+      audio_encoder: None,
       per_layer_embedder: None,
+      mtp_drafter: None,
+      adapters: Vec::new(),
       unselected_variants: Vec::new(),
       quantization_summary: QuantizationSummary::default(),
       memory_estimate: None,
@@ -1628,5 +1763,148 @@ mod tests {
       .expect("deploy_max_num_tokens");
     assert_eq!(deploy.status, ReconciliationStatus::BinaryOnly);
     assert_eq!(deploy.binary_value.as_deref(), Some("262144"));
+  }
+
+  #[test]
+  fn reconciles_audio_encoder_and_audio_config_fields() {
+    let raw = r#"{
+      "model_type": "gemma3n",
+      "audio_config": {
+        "conf_num_hidden_layers": 12,
+        "hidden_size": 1536,
+        "conf_num_attention_heads": 8,
+        "conf_conv_kernel_size": 5,
+        "conf_ffn_dim": 6144,
+        "input_feat_size": 128,
+        "output_proj_dims": 2048
+      }
+    }"#;
+    let cfg = parse_hf_config_str(raw, PathBuf::from("gemma3n/config.json")).expect("parse audio");
+    let aud_cfg = cfg.audio.as_ref().expect("audio_config parsed");
+    assert_eq!(aud_cfg.num_layers, Some(12));
+    assert_eq!(aud_cfg.hidden_size, Some(1536));
+    assert_eq!(aud_cfg.num_heads, Some(8));
+    assert_eq!(aud_cfg.conv_kernel_size, Some(5));
+    assert_eq!(aud_cfg.intermediate_size, Some(6144));
+    assert_eq!(aud_cfg.input_feat_size, Some(128));
+    assert_eq!(aud_cfg.out_hidden_size, Some(2048));
+
+    let mut report = ArchitectureReport {
+      format_version: FormatVersion {
+        major: 1,
+        minor: 9,
+        patch: 0,
+      },
+      file_size: 4096,
+      llm_metadata: Some(crate::arch::ArchLlmMetadataSummary {
+        model_type: Some("gemma3n".to_owned()),
+        max_num_tokens: None,
+        start_token: None,
+        stop_tokens: Vec::new(),
+        pad_token: None,
+        sampler_params: None,
+        supports_thinking: None,
+        supports_function_calling: None,
+        min_runtime_version: None,
+        channels: Vec::new(),
+        prompt_templates: None,
+        tool_call_config: None,
+        legacy_tool_call: None,
+        multimodal: Some(crate::proto::MultimodalPreprocessorInfo {
+          delimiter_regex: None,
+          vision: None,
+          audio: Some(crate::proto::AudioPreprocessorInfo {
+            num_mel_bins: Some(128),
+            ..Default::default()
+          }),
+        }),
+      }),
+      tokenizer: None,
+      pipeline: SystemPipeline {
+        components: Vec::new(),
+        edges: Vec::new(),
+      },
+      unselected_variants: Vec::new(),
+      language_model: None,
+      vision_encoder: None,
+      audio_encoder: Some(crate::arch::AudioEncoderArch {
+        section_index: Some(4),
+        canonical_signature: "encode_audio".to_owned(),
+        canonical_subgraph: 0,
+        kind: crate::arch::AudioEncoderKind::Conformer,
+        num_layers: 12,
+        hidden_size: Some(1536),
+        num_heads: Some(8),
+        head_dim: Some(192),
+        ffn_dim: Some(4096), // intentional divergence vs 6144
+        conv_kernel_size: Some(5),
+        subsampling_conv_layers: 2,
+        norm_kind: Some(NormKind::RmsNorm),
+        has_relative_or_rotary_pos: true,
+        input_shapes: std::collections::BTreeMap::new(),
+        output_shape: Some(vec![1, 50, 1536]),
+        frontend_section_index: Some(3),
+        adapter_section_index: Some(5),
+        adapter_output_shape: Some(vec![1, 50, 2048]),
+        layers: Vec::new(),
+        weight_bytes: 0,
+        estimated_params: 0,
+      }),
+      per_layer_embedder: None,
+      mtp_drafter: None,
+      adapters: Vec::new(),
+      quantization_summary: QuantizationSummary::default(),
+      memory_estimate: None,
+      config_reconciliation: None,
+    };
+
+    let rec = reconcile_config(&report, &cfg);
+    let status_of = |field: &str| {
+      rec
+        .items
+        .iter()
+        .find(|i| i.field == field)
+        .map(|i| i.status)
+    };
+    assert_eq!(
+      status_of("audio.num_layers"),
+      Some(ReconciliationStatus::Match)
+    );
+    assert_eq!(
+      status_of("audio.hidden_size"),
+      Some(ReconciliationStatus::Match)
+    );
+    assert_eq!(
+      status_of("audio.num_heads"),
+      Some(ReconciliationStatus::Match)
+    );
+    assert_eq!(
+      status_of("audio.conv_kernel_size"),
+      Some(ReconciliationStatus::Match)
+    );
+    assert_eq!(
+      status_of("audio.intermediate_size"),
+      Some(ReconciliationStatus::Divergence)
+    );
+    assert_eq!(
+      status_of("audio.input_feat_size"),
+      Some(ReconciliationStatus::Match)
+    );
+    assert_eq!(
+      status_of("audio.out_hidden_size"),
+      Some(ReconciliationStatus::Match)
+    );
+
+    // When binary has no audio_encoder section, audio_config must flag Divergence.
+    report.audio_encoder = None;
+    let rec_missing = reconcile_config(&report, &cfg);
+    assert_eq!(
+      rec_missing
+        .items
+        .iter()
+        .find(|i| i.field == "audio_encoder")
+        .map(|i| i.status),
+      Some(ReconciliationStatus::Divergence)
+    );
   }
 }

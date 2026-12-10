@@ -189,7 +189,7 @@ pub(super) fn analyze_vision_encoder(
   })
 }
 
-fn detect_vit_norm_kind(ops: &[&OperatorNode]) -> Option<NormKind> {
+pub(super) fn detect_vit_norm_kind(ops: &[&OperatorNode]) -> Option<NormKind> {
   if ops.iter().any(|o| {
     o.composite
       .as_ref()
@@ -209,7 +209,7 @@ fn detect_vit_norm_kind(ops: &[&OperatorNode]) -> Option<NormKind> {
   }
 }
 
-fn infer_vit_heads(
+pub(super) fn infer_vit_heads(
   sg: &SubgraphDag,
   ops: &[&OperatorNode],
   hidden_size: Option<usize>,
