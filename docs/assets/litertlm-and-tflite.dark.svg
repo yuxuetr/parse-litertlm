@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1310" height="594" viewBox="0 0 1310 594" role="img" aria-labelledby="svg-title svg-desc" font-family='Inter, -apple-system, BlinkMacSystemFont, "Helvetica Neue", "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif'>
+  <title id="svg-title">Relationship Between LiteRT-LM Containers and TFLite Models</title>
+  <desc id="svg-desc">A model.litertlm container packs a 32-byte fixed prefix, FlatBuffers header metadata, and directory-indexed sections (multiple TFLiteModel sections, TFLiteWeights, tokenizers, LlmMetadataProto, ExecutorMetadataProto, and optional task metadata). Each TFLiteModel section uses the same tflite.Model format as a standalone model.tflite file.</desc>
+  <rect width="1310" height="594" fill="#0B1120"/>
+  <rect x="24.0" y="20.0" width="836.0" height="554.0" rx="15.0" fill="#0F172A" stroke="#2DD4BF" stroke-width="2.70"/>
+  <text x="46.0" y="70.0" font-size="34.0" font-weight="700" fill="#F8FAFC" font-family='ui-monospace, "SFMono-Regular", Menlo, Consolas, "Courier New", monospace'>model.litertlm</text>
+  <text x="836.0" y="69.0" font-size="18.0" font-weight="600" fill="#94A3B8" text-anchor="end">LiteRT-LM Container</text>
+  <rect x="46.0" y="100.0" width="344.0" height="82.0" rx="8.0" fill="#132038" stroke="#3B5980" stroke-width="1.15"/>
+  <a href="https://github.com/yuxuetr/parse-litertlm/blob/v0.7.0/src/container.rs#L13-L23" target="_blank"><title>View 32-byte prefix definition</title><text x="62.0" y="129.0" font-size="17.5" font-weight="700" fill="#93C5FD">Fixed Prefix · 32 Bytes</text></a>
+  <text x="62.0" y="154.0" font-size="13.6" font-weight="400" fill="#94A3B8">LITERTLM magic, SemVer, header offset.</text>
+  <rect x="402.0" y="100.0" width="436.0" height="82.0" rx="8.0" fill="#132038" stroke="#3B5980" stroke-width="1.15"/>
+  <a href="https://github.com/yuxuetr/parse-litertlm/blob/v0.7.0/schemas/litertlm_header_schema.fbs#L156-L170" target="_blank"><title>View LiteRTLMMetaData definition</title><text x="418.0" y="129.0" font-size="17.5" font-weight="700" fill="#93C5FD">Header Metadata · FlatBuffers</text></a>
+  <text x="418.0" y="154.0" font-size="13.4" font-weight="400" fill="#94A3B8">Global attrs &amp; directory (type, offsets, optional items).</text>
+  <rect x="46.0" y="196.0" width="792.0" height="356.0" rx="11.0" fill="#0B221D" stroke="#1E6A58" stroke-width="1.35"/>
+  <text x="64.0" y="229.0" font-size="22.0" font-weight="700" fill="#5EEAD4">Sections</text>
+  <text x="820.0" y="228.0" font-size="13.8" font-weight="500" fill="#94A3B8" text-anchor="end">Illustrative example; actual sections defined by directory</text>
+  <rect x="64.0" y="246.0" width="370.0" height="68.0" rx="8.0" fill="#0F6B5E" stroke="#2DD4BF" stroke-width="1.50"/>
+  <a href="https://github.com/yuxuetr/parse-litertlm/blob/v0.7.0/schemas/litertlm_header_schema.fbs#L116" target="_blank"><title>View TFLiteModel definition</title><text x="80.0" y="274.0" font-size="20.5" font-weight="700" fill="#F8FAFC">TFLiteModel</text></a>
+  <text x="80.0" y="298.0" font-size="15.2" font-weight="400" fill="#CCFBF1">Example model · Language backbone</text>
+  <rect x="450.0" y="246.0" width="370.0" height="68.0" rx="8.0" fill="#0F6B5E" stroke="#2DD4BF" stroke-width="1.50"/>
+  <a href="https://github.com/yuxuetr/parse-litertlm/blob/v0.7.0/schemas/litertlm_header_schema.fbs#L116" target="_blank"><title>View TFLiteModel definition</title><text x="466.0" y="274.0" font-size="20.5" font-weight="700" fill="#F8FAFC">TFLiteModel</text></a>
+  <text x="466.0" y="298.0" font-size="15.2" font-weight="400" fill="#CCFBF1">Example model · Vision encoder</text>
+  <rect x="64.0" y="326.0" width="370.0" height="68.0" rx="8.0" fill="#0F1E22" stroke="#3B526B" stroke-width="1.15"/>
+  <a href="https://github.com/yuxuetr/parse-litertlm/blob/v0.7.0/schemas/litertlm_header_schema.fbs#L127-L130" target="_blank"><title>View TFLiteWeights definition</title><text x="80.0" y="354.0" font-size="17.5" font-weight="700" fill="#E2E8F0">TFLiteWeights</text></a>
+  <text x="80.0" y="378.0" font-size="13.6" font-weight="400" fill="#94A3B8">External weights for paired TFLiteModel.</text>
+  <rect x="450.0" y="326.0" width="370.0" height="68.0" rx="8.0" fill="#0F1E22" stroke="#3B526B" stroke-width="1.15"/>
+  <a href="https://github.com/yuxuetr/parse-litertlm/blob/v0.7.0/schemas/litertlm_header_schema.fbs#L118-L125" target="_blank"><title>View Tokenizer sections definition</title><text x="466.0" y="354.0" font-size="17.5" font-weight="700" fill="#E2E8F0">Tokenizer</text></a>
+  <text x="466.0" y="378.0" font-size="13.6" font-weight="400" fill="#94A3B8">SP_Tokenizer or HF_Tokenizer_Zlib.</text>
+  <rect x="64.0" y="404.0" width="370.0" height="68.0" rx="8.0" fill="#0F1E22" stroke="#3B526B" stroke-width="1.15"/>
+  <a href="https://github.com/yuxuetr/parse-litertlm/blob/v0.7.0/schemas/litertlm_header_schema.fbs#L122" target="_blank"><title>View LlmMetadataProto definition</title><text x="80.0" y="432.0" font-size="17.5" font-weight="700" fill="#E2E8F0">LlmMetadataProto</text></a>
+  <text x="80.0" y="456.0" font-size="13.6" font-weight="400" fill="#94A3B8">Special tokens, sampler &amp; prompt templates.</text>
+  <rect x="450.0" y="404.0" width="370.0" height="68.0" rx="8.0" fill="#0F1E22" stroke="#3B526B" stroke-width="1.15"/>
+  <a href="https://github.com/yuxuetr/parse-litertlm/blob/v0.7.0/schemas/litertlm_header_schema.fbs#L135" target="_blank"><title>View ExecutorMetadataProto definition</title><text x="466.0" y="432.0" font-size="17.5" font-weight="700" fill="#E2E8F0">ExecutorMetadataProto</text></a>
+  <text x="466.0" y="456.0" font-size="13.6" font-weight="400" fill="#94A3B8">State buffers, attn mask &amp; runtime config.</text>
+  <a href="https://github.com/yuxuetr/parse-litertlm/blob/v0.7.0/schemas/litertlm_header_schema.fbs#L105-L148" target="_blank"><title>View AnySectionDataType definition</title><text x="65.0" y="502.0" font-size="16.5" font-weight="700" fill="#E2E8F0">Other Optional Sections</text></a>
+  <text x="65.0" y="526.0" font-size="14.6" font-weight="400" fill="#94A3B8">Metadata for embedding, audio, speech, image, or multimodal tasks, plus custom binary data.</text>
+  <path d="M 1025.0 224.0 H 1256.0 L 1286.0 254.0 V 331.0 Q 1286.0 340.0 1277.0 340.0 H 1025.0 Q 1016.0 340.0 1016.0 331.0 V 233.0 Q 1016.0 224.0 1025.0 224.0 Z" fill="#0E2924" stroke="#2DD4BF" stroke-width="2"/>
+  <path d="M 1256.0 225.0 V 253.0 H 1285.0" fill="none" stroke="#2DD4BF" stroke-width="1.5"/>
+  <a href="https://github.com/yuxuetr/parse-litertlm/blob/v0.7.0/schemas/tflite_schema.fbs#L1753" target="_blank"><title>View tflite.Model definition</title><text x="1035.0" y="273.0" font-size="23.5" font-weight="700" fill="#5EEAD4" font-family='ui-monospace, "SFMono-Regular", Menlo, Consolas, "Courier New", monospace'>model.tflite</text></a>
+  <text x="1035.0" y="308.0" font-size="14.6" font-weight="500" fill="#CBD5E1">Standalone TFLite model file</text>
+  <path d="M820.0 280.0H1016.0" fill="none" stroke="#2DD4BF" stroke-width="2.1" stroke-dasharray="5 4"/>
+  <circle cx="820.0" cy="280.0" r="3.6" fill="#2DD4BF"/>
+  <circle cx="1016.0" cy="280.0" r="3.6" fill="#2DD4BF"/>
+  <text x="938.0" y="264.0" font-size="14.2" font-weight="700" fill="#2DD4BF" text-anchor="middle">Same Model Format</text>
+</svg>

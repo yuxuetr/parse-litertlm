@@ -24,7 +24,44 @@
 
 ---
 
-## `.litertlm` 容器文件结构
+## `.litertlm` 与 `.tflite` 文件结构
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/litertlm-and-tflite-zh.dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/litertlm-and-tflite-zh.light.svg">
+  <img alt="LiteRT-LM 容器与独立 TFLite 模型的关系图：左侧 model.litertlm 包含 32 字节固定前缀、FlatBuffers 头部元数据与按目录组织的数据段（TFLiteModel、TFLiteWeights、分词器、LlmMetadataProto、ExecutorMetadataProto 与其他可选段）；右侧 model.tflite 是采用同一 tflite.Model 格式的独立模型文件。" src="docs/assets/litertlm-and-tflite-zh.light.svg" width="100%">
+</picture>
+
+*图：`.litertlm` 容器与独立 `.tflite` 模型文件的关系（直接打开任意 SVG 可点击跳转对应 Schema 与源码定义）。*
+
+<details>
+<summary><b>示例图解 1：<code>model.tflite</code> 内部嵌套结构与内联权重索引</b></summary>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/model-tflite-structure-zh.dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/model-tflite-structure-zh.light.svg">
+  <img alt="model.tflite 嵌套结构与权重索引示例：subgraphs[0] 中的无偏置全连接算子读取输入张量 [0]（FLOAT32 [1,4]，buffer=0）与权重张量 [1]（FLOAT32 [3,4]，buffer=1）并写入输出张量 [2]（FLOAT32 [1,3]，buffer=0）；张量 [1] 引用模型级 buffers[1]（48 字节内联 Buffer.data），算子通过 opcode_index 引用 operator_codes[0]（FULLY_CONNECTED v1），并展示 signature_defs、metadata、external_buffers 与同文件追加权重。" src="docs/assets/model-tflite-structure-zh.light.svg" width="100%">
+</picture>
+
+*图：无偏置全连接层（`y = x · Wᵀ`）在 `tflite.Model` 中的嵌套结构与内联 `Buffer.data` 索引关系。*
+
+</details>
+
+<details>
+<summary><b>示例图解 2：外置权重寻址（<code>TFLiteModel</code> → <code>TFLiteWeights</code>）</b></summary>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/litertlm-external-weights-zh.dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/litertlm-external-weights-zh.light.svg">
+  <img alt="LiteRT-LM 模型段如何定位独立权重段中的数据：文件头段目录按 model_type 配对 #2 TFLiteModel [49152, 53248) 与 #3 TFLiteWeights [65536, 69632)；operators[0] 第 2 个输入指向 tensors[1]（buffer=0 空哨兵、external_buffer=17），按 id 查到 external_buffers[0]（group=0 对应 external_buffer_groups[0].name='tflite_weights'，段内 offset=128、length=48），最终定位文件区间 [65664, 65712)。" src="docs/assets/litertlm-external-weights-zh.light.svg" width="100%">
+</picture>
+
+*图：从 `operators[0]` → `tensors[1].external_buffer` → `external_buffers[]` 与 `external_buffer_groups[]` 定位配对 `TFLiteWeights` 段内区间 `[65664, 65712)` 的完整寻址链路。*
+
+</details>
+
+<details>
+<summary><b>完整规范蓝图：<code>.litertlm</code> 容器全字段与 Schema 索引（全部 14 种段类型）</b></summary>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/format-zh.dark.svg">
@@ -32,7 +69,9 @@
   <img alt="LiteRT-LM (.litertlm) 完整二进制容器嵌套结构图：包含 32 字节固定前缀（LITERTLM 魔数、3×u32 版本、4B 填充、u64 header_end_offset）、FlatBuffers LiteRTLMMetaData 头部（system_metadata 与 section_metadata 目录）以及按 16 KiB 对齐的数据段（TFLiteModel[]、TFLiteWeights[]、SP_Tokenizer、HF_Tokenizer_Zlib、LlmMetadataProto、ExecutorMetadataProto、EmbeddingMetadataProto、Text2SpeechMetadataProto、Speech2TextMetadataProto、Text2ImageMetadataProto、Any2AnyMetadataProto 与 GenericBinaryData）。" src="docs/assets/format-zh.light.svg" width="100%">
 </picture>
 
-*图：`.litertlm` 二进制容器嵌套结构（32 字节固定前缀 · `LiteRTLMMetaData` 头部 · 按 16 KiB 对齐的 `TFLiteModel[]`、`TFLiteWeights[]`、分词器与 Protobuf 数据段；直接打开 SVG 可点击跳转对应 Schema 定义）。*
+*图：`.litertlm` 完整二进制容器嵌套结构（32 字节固定前缀 · `LiteRTLMMetaData` 头部 · 按 16 KiB 对齐的 `TFLiteModel[]`、`TFLiteWeights[]`、分词器与 Protobuf 数据段；直接打开 SVG 可点击跳转对应 Schema 定义）。*
+
+</details>
 
 ---
 

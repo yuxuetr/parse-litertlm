@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1340" height="860" viewBox="0 0 1340 860" role="img" aria-labelledby="svg-title svg-desc" font-family='Inter, -apple-system, BlinkMacSystemFont, "Helvetica Neue", "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif'>
+  <title id="svg-title">LiteRT-LM 模型段如何定位独立权重段中的数据</title>
+  <desc id="svg-desc">同一 .litertlm 容器中，段目录记录 TFLiteModel 与 TFLiteWeights 段的起止偏移及配对属性。算子第 2 个输入指向 tensors[1]（buffer = 0，external_buffer = 17），按 ID 查到 external_buffers[0]（group = 0 对应 external_buffer_groups[0].name = "tflite_weights"，段内 offset = 128，length = 48），加上配对权重段起点 65536，最终定位到文件区间 [65664, 65712)。</desc>
+  <defs>
+    <marker id="teal-head" viewBox="0 0 10 10" refX="8.4" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto"><path d="M0 0L9.5 5L0 10Z" fill="#145B56"/></marker>
+    <marker id="gold-head" viewBox="0 0 10 10" refX="8.4" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto"><path d="M0 0L9.5 5L0 10Z" fill="#945310"/></marker>
+  </defs>
+  <rect width="1340" height="860" fill="#F4F6F5"/>
+  <rect x="18.0" y="15.0" width="1304.0" height="830.0" rx="13.0" fill="#FFFFFF" stroke="#214C4C" stroke-width="2.70"/>
+  <text x="43.0" y="63.0" font-size="34.0" font-weight="700" fill="#143F41" font-family='ui-monospace, "SFMono-Regular", Menlo, Consolas, "Courier New", monospace'>model.litertlm</text>
+  <text x="1296.0" y="61.0" font-size="18.0" font-weight="600" fill="#145B56" text-anchor="end">外置权重 · 无偏置全连接层</text>
+  <text x="45.0" y="87.0" font-size="16.0" font-weight="400" fill="#526870">从算子的权重输入开始，沿查找链路定位到同一容器内的权重字节。段号、ID 与地址均为示例值。</text>
+  <rect x="43.0" y="103.0" width="1254.0" height="134.0" rx="8.0" fill="#F1F5F9" stroke="#B9C9D7" stroke-width="1.30"/>
+  <a href="https://github.com/yuxuetr/parse-litertlm/blob/v0.7.0/src/lib.rs#L170-L182" target="_blank"><title>查看 section pairing 定义或实现</title><text x="63.0" y="134.0" font-size="20.5" font-weight="700" fill="#274761">文件头 · 段目录</text></a>
+  <text x="63.0" y="159.0" font-size="15.0" font-weight="400" fill="#526870">主要按 model_type 配对：</text>
+  <text x="250.0" y="159.0" font-size="14.8" font-weight="600" fill="#274761" font-family='ui-monospace, "SFMono-Regular", Menlo, Consolas, "Courier New", monospace'>model_type = "tf_lite_prefill_decode"   ·   可选 backend_constraint = "gpu"</text>
+  <rect x="62.0" y="174.0" width="594.0" height="44.0" rx="5.0" fill="#FFFFFF" stroke="#B9C9D7" stroke-width="1.00"/>
+  <text x="78.0" y="202.0" font-size="16.8" font-weight="700" fill="#145B56" font-family='ui-monospace, "SFMono-Regular", Menlo, Consolas, "Courier New", monospace'>#2   TFLiteModel</text>
+  <text x="300.0" y="202.0" font-size="16.0" font-weight="500" fill="#244955">文件范围 [49152, 53248)</text>
+  <rect x="672.0" y="174.0" width="606.0" height="44.0" rx="5.0" fill="#FFFFFF" stroke="#B9C9D7" stroke-width="1.00"/>
+  <text x="688.0" y="202.0" font-size="16.8" font-weight="700" fill="#8E4F12" font-family='ui-monospace, "SFMono-Regular", Menlo, Consolas, "Courier New", monospace'>#3   TFLiteWeights</text>
+  <text x="930.0" y="202.0" font-size="16.0" font-weight="500" fill="#244955">文件范围 [65536, 69632)</text>
+  <rect x="43.0" y="256.0" width="800.0" height="492.0" rx="8.0" fill="#EEF6F3" stroke="#7DA89C" stroke-width="1.80"/>
+  <text x="62.0" y="289.0" font-size="23.0" font-weight="700" fill="#145B56" font-family='ui-monospace, "SFMono-Regular", Menlo, Consolas, "Courier New", monospace'>#2  TFLiteModel</text>
+  <path d="M466.0 283H494.0" fill="none" stroke="#145B56" stroke-width="2.00" marker-end="url(#teal-head)"/>
+  <text x="504.0" y="288.0" font-size="14.0" font-weight="500" fill="#244955">查找 / 定位链路</text>
+  <path d="M678.0 283H706.0" fill="none" stroke="#945310" stroke-width="1.80" stroke-dasharray="4 3" marker-end="url(#gold-head)"/>
+  <text x="716.0" y="288.0" font-size="14.0" font-weight="500" fill="#244955">组索引</text>
+  <rect x="60.0" y="306.0" width="766.0" height="424.0" rx="8.0" fill="#F3F8F5" stroke="#A7C7BC" stroke-width="1.30"/>
+  <text x="78.0" y="334.0" font-size="20.0" font-weight="700" fill="#145B56" font-family='ui-monospace, "SFMono-Regular", Menlo, Consolas, "Courier New", monospace'>tflite.Model</text>
+  <rect x="77.0" y="349.0" width="732.0" height="186.0" rx="8.0" fill="#EAF4EE" stroke="#7DA89C" stroke-width="1.45"/>
+  <text x="95.0" y="378.0" font-size="20.0" font-weight="700" fill="#145B56" font-family='ui-monospace, "SFMono-Regular", Menlo, Consolas, "Courier New", monospace'>subgraphs[0]</text>
+  <text x="266.0" y="378.0" font-size="16.0" font-weight="600" fill="#145B56">主子图</text>
+  <rect x="95.0" y="398.0" width="260.0" height="114.0" rx="8.0" fill="#FFFFFF" stroke="#7DA89C" stroke-width="1.35"/>
+  <a href="https://github.com/yuxuetr/parse-litertlm/blob/v0.7.0/schemas/tflite_schema.fbs#L1615-L1624" target="_blank"><title>查看 Operator 定义或实现</title><text x="111.0" y="426.0" font-size="19.0" font-weight="700" fill="#145B56" font-family='ui-monospace, "SFMono-Regular", Menlo, Consolas, "Courier New", monospace'>operators[0]</text></a>
+  <text x="111.0" y="456.0" font-size="15.8" font-weight="600" fill="#244955" font-family='ui-monospace, "SFMono-Regular", Menlo, Consolas, "Courier New", monospace'>FULLY_CONNECTED</text>
+  <text x="111.0" y="486.0" font-size="15.8" font-weight="500" fill="#244955" font-family='ui-monospace, "SFMono-Regular", Menlo, Consolas, "Courier New", monospace'>inputs = [0, 1, -1]</text>
+  <rect x="496.0" y="392.0" width="294.0" height="128.0" rx="8.0" fill="#FFFFFF" stroke="#7DA89C" stroke-width="1.55"/>
+  <a href="https://github.com/yuxuetr/parse-litertlm/blob/v0.7.0/schemas/tflite_schema.fbs#L293-L339" target="_blank"><title>查看 Tensor 定义或实现</title><text x="512.0" y="420.0" font-size="19.2" font-weight="700" fill="#145B56" font-family='ui-monospace, "SFMono-Regular", Menlo, Consolas, "Courier New", monospace'>tensors[1]  ·  W</text></a>
+  <text x="512.0" y="449.0" font-size="16.0" font-weight="600" fill="#244955" font-family='ui-monospace, "SFMono-Regular", Menlo, Consolas, "Courier New", monospace'>FLOAT32 [3, 4]</text>
+  <text x="512.0" y="476.0" font-size="14.0" font-weight="500" fill="#526870" font-family='ui-monospace, "SFMono-Regular", Menlo, Consolas, "Courier New", monospace'>buffer = 0  (空哨兵)</text>
+  <text x="512.0" y="503.0" font-size="16.2" font-weight="700" fill="#145B56" font-family='ui-monospace, "SFMono-Regular", Menlo, Consolas, "Courier New", monospace'>external_buffer = 17</text>
+  <rect x="77.0" y="576.0" width="326.0" height="136.0" rx="8.0" fill="#FFFFFF" stroke="#ACBFC3" stroke-width="1.30"/>
+  <a href="https://github.com/yuxuetr/parse-litertlm/blob/v0.7.0/schemas/tflite_schema.fbs#L1702-L1715" target="_blank"><title>查看 ExternalBufferGroup 定义或实现</title><text x="91.0" y="604.0" font-size="16.2" font-weight="700" fill="#244955" font-family='ui-monospace, "SFMono-Regular", Menlo, Consolas, "Courier New", monospace'>external_buffer_groups[0]</text></a>
+  <text x="91.0" y="631.0" font-size="15.0" font-weight="700" fill="#8E4F12" font-family='ui-monospace, "SFMono-Regular", Menlo, Consolas, "Courier New", monospace'>name = "tflite_weights"</text>
+  <text x="91.0" y="660.0" font-size="14.3" font-weight="400" fill="#244955">绑定本模型配对的 TFLiteWeights 段；</text>
+  <text x="91.0" y="684.0" font-size="14.3" font-weight="400" fill="#526870">":&lt;model_type&gt;" 可跨组件复用他段权重。</text>
+  <rect x="496.0" y="576.0" width="304.0" height="136.0" rx="8.0" fill="#FFF2DC" stroke="#BF8443" stroke-width="1.65"/>
+  <a href="https://github.com/yuxuetr/parse-litertlm/blob/v0.7.0/src/tflite.rs#L258-L284" target="_blank"><title>查看 build_external_buffer_map 定义或实现</title><text x="512.0" y="604.0" font-size="18.0" font-weight="700" fill="#8E4F12" font-family='ui-monospace, "SFMono-Regular", Menlo, Consolas, "Courier New", monospace'>external_buffers[0]</text></a>
+  <text x="512.0" y="634.0" font-size="15.6" font-weight="600" fill="#244955" font-family='ui-monospace, "SFMono-Regular", Menlo, Consolas, "Courier New", monospace'>id = 17      group = 0</text>
+  <text x="512.0" y="665.0" font-size="16.0" font-weight="700" fill="#8E4F12" font-family='ui-monospace, "SFMono-Regular", Menlo, Consolas, "Courier New", monospace'>offset = 128</text>
+  <text x="512.0" y="691.0" font-size="16.0" font-weight="700" fill="#8E4F12" font-family='ui-monospace, "SFMono-Regular", Menlo, Consolas, "Courier New", monospace'>length = 48</text>
+  <rect x="955.0" y="256.0" width="342.0" height="492.0" rx="8.0" fill="#FCF8F1" stroke="#CBB492" stroke-width="1.80"/>
+  <a href="https://github.com/yuxuetr/parse-litertlm/blob/v0.7.0/schemas/litertlm_header_schema.fbs#L127-L130" target="_blank"><title>查看 TFLiteWeights 定义或实现</title><text x="974.0" y="289.0" font-size="22.5" font-weight="700" fill="#8E4F12" font-family='ui-monospace, "SFMono-Regular", Menlo, Consolas, "Courier New", monospace'>#3  TFLiteWeights</text></a>
+  <text x="974.0" y="331.0" font-size="15.5" font-weight="400" fill="#526870">本段起点使用文件绝对偏移</text>
+  <text x="974.0" y="363.0" font-size="17.6" font-weight="700" fill="#8E4F12" font-family='ui-monospace, "SFMono-Regular", Menlo, Consolas, "Courier New", monospace'>begin_offset = 65536</text>
+  <text x="974.0" y="399.0" font-size="15.4" font-weight="400" fill="#244955">段内偏移从 0 开始，段长 4096 字节。</text>
+  <rect x="974.0" y="424.0" width="304.0" height="294.0" rx="6.0" fill="#FFFFFF" stroke="#CBB492" stroke-width="1.35"/>
+  <text x="990.0" y="454.0" font-size="15.8" font-weight="600" fill="#526870" font-family='ui-monospace, "SFMono-Regular", Menlo, Consolas, "Courier New", monospace'>[0, 128)</text>
+  <text x="990.0" y="478.0" font-size="14.5" font-weight="400" fill="#526870">首段字节</text>
+  <rect x="974.0" y="498.0" width="304.0" height="152.0" rx="5.0" fill="#FFF2DC" stroke="#BF8443" stroke-width="1.90"/>
+  <text x="990.0" y="531.0" font-size="20.5" font-weight="700" fill="#8E4F12">权重 W 的原始字节</text>
+  <text x="990.0" y="564.0" font-size="17.5" font-weight="600" fill="#244955">段内 [128, 176)</text>
+  <text x="990.0" y="596.0" font-size="15.8" font-weight="500" fill="#244955">3 × 4 个 FLOAT32</text>
+  <text x="990.0" y="625.0" font-size="16.0" font-weight="700" fill="#8E4F12">共 48 字节</text>
+  <text x="990.0" y="688.0" font-size="15.2" font-weight="500" fill="#526870">[176, 4096)    其余字节</text>
+  <path d="M355 454H492" fill="none" stroke="#145B56" stroke-width="2.30" marker-end="url(#teal-head)"/>
+  <text x="425.5" y="442.0" font-size="15.0" font-weight="600" fill="#145B56" text-anchor="middle">第 2 个输入</text>
+  <path d="M643 520V572" fill="none" stroke="#145B56" stroke-width="2.30" marker-end="url(#teal-head)"/>
+  <text x="653.0" y="557.0" font-size="14.4" font-weight="600" fill="#145B56">按 id 查找</text>
+  <path d="M496 644H407" fill="none" stroke="#945310" stroke-width="1.60" stroke-dasharray="4 3" marker-end="url(#gold-head)"/>
+  <text x="449.5" y="634.0" font-size="13.2" font-weight="700" fill="#945310" text-anchor="middle" font-family='ui-monospace, "SFMono-Regular", Menlo, Consolas, "Courier New", monospace'>group = 0</text>
+  <path d="M800 606H970" fill="none" stroke="#945310" stroke-width="2.30" marker-end="url(#gold-head)"/>
+  <text x="899.0" y="592.0" font-size="13.4" font-weight="700" fill="#945310" text-anchor="middle">取段内范围</text>
+  <path d="M43.0 770.0H1297.0" stroke="#D4E2DD" stroke-width="1.20"/>
+  <text x="45.0" y="812.0" font-size="17.5" font-weight="700" fill="#244955">W 在文件中的范围</text>
+  <text x="264.0" y="812.0" font-size="18.8" font-weight="500" fill="#244955" font-family='ui-monospace, "SFMono-Regular", Menlo, Consolas, "Courier New", monospace'>[65536 + 128, 65536 + 128 + 48)</text>
+  <text x="654.0" y="812.0" font-size="21.5" font-weight="700" fill="#8E4F12" font-family='ui-monospace, "SFMono-Regular", Menlo, Consolas, "Courier New", monospace'>=  [65664, 65712)</text>
+  <text x="1292.0" y="811.0" font-size="15.0" font-weight="400" fill="#526870" text-anchor="end">字节区间左闭右开</text>
+</svg>

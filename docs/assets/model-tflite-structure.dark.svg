@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1340" height="840" viewBox="0 0 1340 840" role="img" aria-labelledby="svg-title svg-desc" font-family='Inter, -apple-system, BlinkMacSystemFont, "Helvetica Neue", "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif'>
+  <title id="svg-title">model.tflite Nested Structure and Weight Buffer Indexing</title>
+  <desc id="svg-desc">A tflite.Model root table owns subgraphs, buffers, and operator_codes. In subgraphs[0], a bias-free FULLY_CONNECTED operator reads input tensor 0 and weight tensor 1, writing output tensor 2. Weight tensor 1 references model-level buffers[1] (48 bytes of inline FLOAT32 weights), while the op selects its type via opcode_index.</desc>
+  <defs>
+    <marker id="flow-head" viewBox="0 0 10 10" refX="8.4" refY="5" markerWidth="5.6" markerHeight="5.6" orient="auto"><path d="M0 0L9.5 5L0 10Z" fill="#2DD4BF"/></marker>
+    <marker id="ref-head" viewBox="0 0 10 10" refX="8.4" refY="5" markerWidth="5.6" markerHeight="5.6" orient="auto"><path d="M0 0L9.5 5L0 10Z" fill="#F59E0B"/></marker>
+  </defs>
+  <rect width="1340" height="840" fill="#0B1120"/>
+  <rect x="21.0" y="17.0" width="1298.0" height="806.0" rx="14.0" fill="#0F172A" stroke="#2DD4BF" stroke-width="2.60"/>
+  <text x="47.0" y="64.0" font-size="34.0" font-weight="700" fill="#F8FAFC" font-family='ui-monospace, "SFMono-Regular", Menlo, Consolas, "Courier New", monospace'>model.tflite</text>
+  <text x="47.0" y="89.0" font-size="16.5" font-weight="400" fill="#94A3B8">Worked example: bias-free fully connected layer computing y = x · Wᵀ.</text>
+  <text x="1292.0" y="59.0" font-size="16.2" font-weight="600" fill="#94A3B8" text-anchor="end">File Identifier: TFL3</text>
+  <rect x="47.0" y="105.0" width="1246.0" height="628.0" rx="9.0" fill="#111B2E" stroke="#3B5066" stroke-width="1.60"/>
+  <a href="https://github.com/yuxuetr/parse-litertlm/blob/v0.7.0/schemas/tflite_schema.fbs#L1753" target="_blank"><title>View tflite.Model schema definition</title><text x="69.0" y="144.0" font-size="24.0" font-weight="700" fill="#F8FAFC" font-family='ui-monospace, "SFMono-Regular", Menlo, Consolas, "Courier New", monospace'>tflite.Model</text></a>
+  <text x="262.0" y="143.0" font-size="16.8" font-weight="600" fill="#94A3B8">FlatBuffers Root Table</text>
+  <path d="M828.0 136H858.0" fill="none" stroke="#2DD4BF" stroke-width="2.00" marker-end="url(#flow-head)"/>
+  <text x="869.0" y="141.0" font-size="14.8" font-weight="500" fill="#F8FAFC">Runtime dataflow</text>
+  <path d="M1044.0 136H1074.0" fill="none" stroke="#F59E0B" stroke-width="2.00" stroke-dasharray="5 3" marker-end="url(#ref-head)"/>
+  <text x="1085.0" y="141.0" font-size="14.8" font-weight="500" fill="#F8FAFC">In-file index reference</text>
+  <rect x="69.0" y="173.0" width="786.0" height="408.0" rx="9.0" fill="#0D2620" stroke="#24846B" stroke-width="1.55"/>
+  <a href="https://github.com/yuxuetr/parse-litertlm/blob/v0.7.0/schemas/tflite_schema.fbs#L1665" target="_blank"><title>View SubGraph schema definition</title><text x="92.0" y="208.0" font-size="23.0" font-weight="700" fill="#5EEAD4" font-family='ui-monospace, "SFMono-Regular", Menlo, Consolas, "Courier New", monospace'>subgraphs[0]</text></a>
+  <text x="280.0" y="208.0" font-size="18.0" font-weight="600" fill="#5EEAD4">Main Subgraph</text>
+  <text x="95.0" y="250.0" font-size="15.8" font-weight="600" fill="#94A3B8">Graph inputs: [0]  ·  Graph outputs: [2]</text>
+  <rect x="95.0" y="278.0" width="276.0" height="256.0" rx="9.0" fill="#0F1E22" stroke="#24846B" stroke-width="1.50"/>
+  <a href="https://github.com/yuxuetr/parse-litertlm/blob/v0.7.0/schemas/tflite_schema.fbs#L1615" target="_blank"><title>View Operator schema definition</title><text x="114.0" y="313.0" font-size="22.5" font-weight="700" fill="#5EEAD4" font-family='ui-monospace, "SFMono-Regular", Menlo, Consolas, "Courier New", monospace'>operators[0]</text></a>
+  <text x="114.0" y="345.0" font-size="18.5" font-weight="600" fill="#F8FAFC">Fully Connected Op</text>
+  <path d="M114.0 364.0H352.0" stroke="#234047" stroke-width="1.00"/>
+  <text x="114.0" y="393.0" font-size="15.8" font-weight="500" fill="#E2E8F0" font-family='ui-monospace, "SFMono-Regular", Menlo, Consolas, "Courier New", monospace'>inputs = [0, 1, -1]</text>
+  <text x="114.0" y="422.0" font-size="15.8" font-weight="500" fill="#E2E8F0" font-family='ui-monospace, "SFMono-Regular", Menlo, Consolas, "Courier New", monospace'>outputs = [2]</text>
+  <text x="114.0" y="451.0" font-size="15.8" font-weight="500" fill="#E2E8F0" font-family='ui-monospace, "SFMono-Regular", Menlo, Consolas, "Courier New", monospace'>opcode_index = 0</text>
+  <path d="M114.0 471.0H352.0" stroke="#234047" stroke-width="1.00"/>
+  <text x="114.0" y="498.0" font-size="14.2" font-weight="400" fill="#94A3B8">-1 omits optional bias tensor.</text>
+  <text x="114.0" y="520.0" font-size="14.2" font-weight="400" fill="#94A3B8">No fused activation here.</text>
+  <rect x="504.0" y="236.0" width="330.0" height="320.0" rx="9.0" fill="#0E203C" stroke="#3564A3" stroke-width="1.35"/>
+  <a href="https://github.com/yuxuetr/parse-litertlm/blob/v0.7.0/schemas/tflite_schema.fbs#L293" target="_blank"><title>View Tensor schema definition</title><text x="522.0" y="267.0" font-size="21.0" font-weight="700" fill="#93C5FD" font-family='ui-monospace, "SFMono-Regular", Menlo, Consolas, "Courier New", monospace'>tensors[]</text></a>
+  <rect x="522.0" y="280.0" width="294.0" height="75.0" rx="7.0" fill="#13294A" stroke="#3E74B8" stroke-width="1.15"/>
+  <text x="536.0" y="307.0" font-size="17.8" font-weight="700" fill="#93C5FD">[0]  Input tensor x</text>
+  <text x="536.0" y="336.0" font-size="14.8" font-weight="500" fill="#E2E8F0" font-family='ui-monospace, "SFMono-Regular", Menlo, Consolas, "Courier New", monospace'>FLOAT32 [1, 4]  buffer=0</text>
+  <rect x="522.0" y="370.0" width="294.0" height="75.0" rx="7.0" fill="#36240C" stroke="#F59E0B" stroke-width="1.80"/>
+  <text x="536.0" y="397.0" font-size="17.8" font-weight="700" fill="#FCD34D">[1]  Weight tensor W</text>
+  <text x="536.0" y="426.0" font-size="14.8" font-weight="500" fill="#E2E8F0" font-family='ui-monospace, "SFMono-Regular", Menlo, Consolas, "Courier New", monospace'>FLOAT32 [3, 4]  buffer=1</text>
+  <rect x="522.0" y="460.0" width="294.0" height="75.0" rx="7.0" fill="#13294A" stroke="#3E74B8" stroke-width="1.15"/>
+  <text x="536.0" y="487.0" font-size="17.8" font-weight="700" fill="#93C5FD">[2]  Output tensor y</text>
+  <text x="536.0" y="516.0" font-size="14.8" font-weight="500" fill="#E2E8F0" font-family='ui-monospace, "SFMono-Regular", Menlo, Consolas, "Courier New", monospace'>FLOAT32 [1, 3]  buffer=0</text>
+  <path d="M522 317H375" fill="none" stroke="#2DD4BF" stroke-width="2.00" marker-end="url(#flow-head)"/>
+  <text x="437.5" y="307.0" font-size="15.2" font-weight="600" fill="#2DD4BF" text-anchor="middle">Read x</text>
+  <path d="M522 407H375" fill="none" stroke="#2DD4BF" stroke-width="2.00" marker-end="url(#flow-head)"/>
+  <text x="437.5" y="397.0" font-size="15.2" font-weight="600" fill="#2DD4BF" text-anchor="middle">Read W</text>
+  <path d="M371 497H518" fill="none" stroke="#2DD4BF" stroke-width="2.00" marker-end="url(#flow-head)"/>
+  <text x="437.5" y="487.0" font-size="15.2" font-weight="600" fill="#2DD4BF" text-anchor="middle">Write y</text>
+  <rect x="964.0" y="236.0" width="306.0" height="320.0" rx="9.0" fill="#22180A" stroke="#9B6A24" stroke-width="1.35"/>
+  <a href="https://github.com/yuxuetr/parse-litertlm/blob/v0.7.0/schemas/tflite_schema.fbs#L1690" target="_blank"><title>View Buffer schema definition</title><text x="982.0" y="269.0" font-size="21.0" font-weight="700" fill="#FCD34D" font-family='ui-monospace, "SFMono-Regular", Menlo, Consolas, "Courier New", monospace'>buffers[]</text></a>
+  <text x="982.0" y="296.0" font-size="15.8" font-weight="600" fill="#D6B57A">Model-Level Buffers</text>
+  <rect x="982.0" y="310.0" width="270.0" height="62.0" rx="6.0" fill="#161108" stroke="#9B6A24" stroke-width="1.20"/>
+  <text x="996.0" y="335.0" font-size="16.8" font-weight="700" fill="#D6B57A">[0]  Empty sentinel</text>
+  <text x="996.0" y="359.0" font-size="13.4" font-weight="400" fill="#94A3B8">Runtime I/O has no buffer data.</text>
+  <rect x="982.0" y="382.0" width="270.0" height="110.0" rx="6.0" fill="#36240C" stroke="#F59E0B" stroke-width="1.80"/>
+  <text x="996.0" y="409.0" font-size="18.5" font-weight="700" fill="#FCD34D">[1]  Weight bytes</text>
+  <text x="996.0" y="441.0" font-size="16.2" font-weight="700" fill="#FCD34D" font-family='ui-monospace, "SFMono-Regular", Menlo, Consolas, "Courier New", monospace'>Buffer.data</text>
+  <text x="996.0" y="469.0" font-size="15.5" font-weight="500" fill="#E2E8F0">3 × 4 × 4 bytes = 48 bytes</text>
+  <text x="982.0" y="531.0" font-size="13.3" font-weight="500" fill="#94A3B8">Multiple tensors may share one buffer.</text>
+  <path d="M816 407H978" fill="none" stroke="#F59E0B" stroke-width="2.20" stroke-dasharray="6 4" marker-end="url(#ref-head)"/>
+  <text x="909.5" y="397.0" font-size="13.6" font-weight="700" fill="#F59E0B" text-anchor="middle" font-family='ui-monospace, "SFMono-Regular", Menlo, Consolas, "Courier New", monospace'>buffer = 1</text>
+  <rect x="69.0" y="608.0" width="294.0" height="102.0" rx="7.0" fill="#0F172A" stroke="#3B526B" stroke-width="1.20"/>
+  <a href="https://github.com/yuxuetr/parse-litertlm/blob/v0.7.0/schemas/tflite_schema.fbs#L1578" target="_blank"><title>View OperatorCode schema definition</title><text x="85.0" y="636.0" font-size="17.0" font-weight="700" fill="#F8FAFC" font-family='ui-monospace, "SFMono-Regular", Menlo, Consolas, "Courier New", monospace'>operator_codes[0]</text></a>
+  <text x="85.0" y="665.0" font-size="13.6" font-weight="500" fill="#E2E8F0">FULLY_CONNECTED  ·  version 1</text>
+  <text x="85.0" y="689.0" font-size="13.0" font-weight="400" fill="#94A3B8">Ops select type via opcode_index.</text>
+  <rect x="377.0" y="608.0" width="294.0" height="102.0" rx="7.0" fill="#0F172A" stroke="#3B526B" stroke-width="1.20"/>
+  <a href="https://github.com/yuxuetr/parse-litertlm/blob/v0.7.0/schemas/tflite_schema.fbs#L1736" target="_blank"><title>View SignatureDef schema definition</title><text x="393.0" y="636.0" font-size="17.0" font-weight="700" fill="#F8FAFC" font-family='ui-monospace, "SFMono-Regular", Menlo, Consolas, "Courier New", monospace'>signature_defs[]</text></a>
+  <text x="393.0" y="665.0" font-size="13.6" font-weight="500" fill="#E2E8F0">Named entry points to subgraphs.</text>
+  <text x="393.0" y="689.0" font-size="13.0" font-weight="400" fill="#94A3B8">Ports map names to tensor indices.</text>
+  <rect x="685.0" y="608.0" width="260.0" height="102.0" rx="7.0" fill="#0F172A" stroke="#3B526B" stroke-width="1.20"/>
+  <a href="https://github.com/yuxuetr/parse-litertlm/blob/v0.7.0/schemas/tflite_schema.fbs#L1717" target="_blank"><title>View Metadata schema definition</title><text x="701.0" y="636.0" font-size="17.0" font-weight="700" fill="#F8FAFC" font-family='ui-monospace, "SFMono-Regular", Menlo, Consolas, "Courier New", monospace'>metadata[]</text></a>
+  <text x="701.0" y="665.0" font-size="13.6" font-weight="500" fill="#E2E8F0">Optional model-level metadata.</text>
+  <text x="701.0" y="689.0" font-size="13.0" font-weight="400" fill="#94A3B8">Stores name and buffer index.</text>
+  <rect x="959.0" y="608.0" width="311.0" height="102.0" rx="7.0" fill="#0F172A" stroke="#3B526B" stroke-width="1.20"/>
+  <a href="https://github.com/yuxuetr/parse-litertlm/blob/v0.7.0/schemas/tflite_schema.fbs#L1707" target="_blank"><title>View ExternalBuffer schema definition</title><text x="975.0" y="636.0" font-size="17.0" font-weight="700" fill="#F8FAFC" font-family='ui-monospace, "SFMono-Regular", Menlo, Consolas, "Courier New", monospace'>external_buffers[]</text></a>
+  <text x="975.0" y="665.0" font-size="13.6" font-weight="500" fill="#E2E8F0">Optional external weight references.</text>
+  <text x="975.0" y="689.0" font-size="13.0" font-weight="400" fill="#94A3B8">Grouped via external_buffer_groups[].</text>
+  <path d="M224 534V604" fill="none" stroke="#F59E0B" stroke-width="2.10" stroke-dasharray="6 4" marker-end="url(#ref-head)"/>
+  <text x="49.0" y="770.0" font-size="16.8" font-weight="700" fill="#F8FAFC">Appended Weights in Same File (Optional)</text>
+  <text x="49.0" y="796.0" font-size="15.2" font-weight="400" fill="#94A3B8">Buffer.offset / size locates weights appended after the FlatBuffer within this file. Here W is stored inline in Buffer.data.</text>
+</svg>

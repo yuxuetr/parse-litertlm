@@ -24,7 +24,44 @@ Modern on-device `.litertlm` bundles can exceed **27 GiB** across multiple `TFLi
 
 ---
 
-## `.litertlm` Binary Container Format
+## `.litertlm` & `.tflite` Binary Format
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/litertlm-and-tflite.dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/litertlm-and-tflite.light.svg">
+  <img alt="Relationship between a model.litertlm container and a standalone model.tflite file: model.litertlm packs a 32-byte fixed prefix, FlatBuffers LiteRTLMMetaData header directory, and sections (TFLiteModel, TFLiteWeights, SP_Tokenizer/HF_Tokenizer_Zlib, LlmMetadataProto, ExecutorMetadataProto, and other optional task metadata); each TFLiteModel section shares the exact same tflite.Model binary format as standalone model.tflite." src="docs/assets/litertlm-and-tflite.light.svg" width="100%">
+</picture>
+
+*Figure: Relationship between `.litertlm` containers and standalone `.tflite` models (open any SVG directly to click through to schema definitions).*
+
+<details>
+<summary><b>Worked Example 1: Inside <code>model.tflite</code> (Inline Weights &amp; Buffer Indexing)</b></summary>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/model-tflite-structure.dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/model-tflite-structure.light.svg">
+  <img alt="model.tflite nested structure worked example: bias-free FULLY_CONNECTED operator in subgraphs[0] reads input tensor [0] (FLOAT32 [1,4], buffer=0) and weight tensor [1] (FLOAT32 [3,4], buffer=1) and writes output tensor [2] (FLOAT32 [1,3], buffer=0); tensor [1] indexes model-level buffers[1] (48 bytes inline Buffer.data), operator [0] selects FULLY_CONNECTED v1 via operator_codes[0], with optional signature_defs, metadata, external_buffers, and appended Buffer.offset/size." src="docs/assets/model-tflite-structure.light.svg" width="100%">
+</picture>
+
+*Figure: Nested `tflite.Model` layout for a bias-free `FULLY_CONNECTED` layer (`y = x · Wᵀ`) using inline `Buffer.data` weights.*
+
+</details>
+
+<details>
+<summary><b>Worked Example 2: External Weights Resolution (<code>TFLiteModel</code> → <code>TFLiteWeights</code>)</b></summary>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/litertlm-external-weights.dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/litertlm-external-weights.light.svg">
+  <img alt="How a TFLiteModel section resolves weight bytes in a paired TFLiteWeights section within the same .litertlm container: section directory pairs #2 TFLiteModel [49152, 53248) and #3 TFLiteWeights [65536, 69632) primarily by model_type; operators[0] input slot 1 references tensors[1] (buffer=0 empty sentinel, external_buffer=17), which looks up external_buffers[0] by ID (id=17, group=0 -> external_buffer_groups[0].name='tflite_weights', offset=128, length=48) to slice [65664, 65712) in the file." src="docs/assets/litertlm-external-weights.light.svg" width="100%">
+</picture>
+
+*Figure: End-to-end byte-range resolution from `operators[0]` → `tensors[1].external_buffer` → `external_buffers[]` + `external_buffer_groups[]` → paired `TFLiteWeights` section `[65664, 65712)`.*
+
+</details>
+
+<details>
+<summary><b>Complete Blueprint: Full <code>.litertlm</code> Container &amp; Schema Reference (All 14 Section Types)</b></summary>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/format.dark.svg">
@@ -32,7 +69,9 @@ Modern on-device `.litertlm` bundles can exceed **27 GiB** across multiple `TFLi
   <img alt="Complete LiteRT-LM (.litertlm) binary container nested layout diagram: 32-byte fixed prefix (LITERTLM magic, 3xu32 SemVer, 4B padding, u64 header_end_offset), FlatBuffers LiteRTLMMetaData header (system_metadata and section_metadata directory), and 16 KiB-aligned sections (TFLiteModel[], TFLiteWeights[], SP_Tokenizer, HF_Tokenizer_Zlib, LlmMetadataProto, ExecutorMetadataProto, EmbeddingMetadataProto, Text2SpeechMetadataProto, Speech2TextMetadataProto, Text2ImageMetadataProto, Any2AnyMetadataProto, and GenericBinaryData)." src="docs/assets/format.light.svg" width="100%">
 </picture>
 
-*Figure: `.litertlm` Binary Container Nested Structure (32-Byte Fixed Prefix · `LiteRTLMMetaData` Header · 16 KiB-Aligned `TFLiteModel[]`, `TFLiteWeights[]`, Tokenizer & Protobuf Sections — open the SVG directly to click through to schema definitions).*
+*Figure: Complete `.litertlm` Binary Container Nested Structure (32-Byte Fixed Prefix · `LiteRTLMMetaData` Header · 16 KiB-Aligned `TFLiteModel[]`, `TFLiteWeights[]`, Tokenizer & Protobuf Sections — open the SVG directly to click through to schema definitions).*
+
+</details>
 
 ---
 

@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1340" height="840" viewBox="0 0 1340 840" role="img" aria-labelledby="svg-title svg-desc" font-family='Inter, -apple-system, BlinkMacSystemFont, "Helvetica Neue", "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif'>
+  <title id="svg-title">model.tflite 嵌套结构与权重索引</title>
+  <desc id="svg-desc">tflite.Model 根表拥有 subgraphs、buffers 和 operator_codes 等数组。主子图的无偏置全连接算子读取输入张量 0 和权重张量 1，写入输出张量 2。权重张量 1 的 buffer 字段引用模型级 buffers[1]，其中存放 48 字节 FLOAT32 权重。算子通过 opcode_index 引用模型级 operator_codes[0]。</desc>
+  <defs>
+    <marker id="flow-head" viewBox="0 0 10 10" refX="8.4" refY="5" markerWidth="5.6" markerHeight="5.6" orient="auto"><path d="M0 0L9.5 5L0 10Z" fill="#145B56"/></marker>
+    <marker id="ref-head" viewBox="0 0 10 10" refX="8.4" refY="5" markerWidth="5.6" markerHeight="5.6" orient="auto"><path d="M0 0L9.5 5L0 10Z" fill="#945310"/></marker>
+  </defs>
+  <rect width="1340" height="840" fill="#F4F6F5"/>
+  <rect x="21.0" y="17.0" width="1298.0" height="806.0" rx="14.0" fill="#FFFFFF" stroke="#214C4C" stroke-width="2.60"/>
+  <text x="47.0" y="64.0" font-size="34.0" font-weight="700" fill="#143F41" font-family='ui-monospace, "SFMono-Regular", Menlo, Consolas, "Courier New", monospace'>model.tflite</text>
+  <text x="47.0" y="89.0" font-size="16.5" font-weight="400" fill="#526870">一个无偏置全连接层的示例。输入 x 乘以权重矩阵 W 的转置，得到输出 y。</text>
+  <text x="1292.0" y="59.0" font-size="16.2" font-weight="600" fill="#526870" text-anchor="end">文件标识  TFL3</text>
+  <rect x="47.0" y="105.0" width="1246.0" height="628.0" rx="9.0" fill="#F4F7F7" stroke="#91ABAD" stroke-width="1.60"/>
+  <a href="https://github.com/yuxuetr/parse-litertlm/blob/v0.7.0/schemas/tflite_schema.fbs#L1753" target="_blank"><title>查看 tflite.Model 格式定义</title><text x="69.0" y="144.0" font-size="24.0" font-weight="700" fill="#143F41" font-family='ui-monospace, "SFMono-Regular", Menlo, Consolas, "Courier New", monospace'>tflite.Model</text></a>
+  <text x="262.0" y="143.0" font-size="16.8" font-weight="600" fill="#526870">FlatBuffers 根表</text>
+  <path d="M870.0 136H900.0" fill="none" stroke="#145B56" stroke-width="2.00" marker-end="url(#flow-head)"/>
+  <text x="911.0" y="141.0" font-size="14.8" font-weight="500" fill="#143F41">运行时数据流</text>
+  <path d="M1066.0 136H1096.0" fill="none" stroke="#945310" stroke-width="2.00" stroke-dasharray="5 3" marker-end="url(#ref-head)"/>
+  <text x="1107.0" y="141.0" font-size="14.8" font-weight="500" fill="#143F41">文件内索引引用</text>
+  <rect x="69.0" y="173.0" width="786.0" height="408.0" rx="9.0" fill="#F3F8F5" stroke="#7DA89C" stroke-width="1.55"/>
+  <a href="https://github.com/yuxuetr/parse-litertlm/blob/v0.7.0/schemas/tflite_schema.fbs#L1665" target="_blank"><title>查看 SubGraph 格式定义</title><text x="92.0" y="208.0" font-size="23.0" font-weight="700" fill="#145B56" font-family='ui-monospace, "SFMono-Regular", Menlo, Consolas, "Courier New", monospace'>subgraphs[0]</text></a>
+  <text x="280.0" y="208.0" font-size="18.0" font-weight="600" fill="#145B56">主子图</text>
+  <text x="95.0" y="250.0" font-size="15.8" font-weight="600" fill="#526870">子图输入 [0]  ·  子图输出 [2]</text>
+  <rect x="95.0" y="278.0" width="276.0" height="256.0" rx="9.0" fill="#FFFFFF" stroke="#7DA89C" stroke-width="1.50"/>
+  <a href="https://github.com/yuxuetr/parse-litertlm/blob/v0.7.0/schemas/tflite_schema.fbs#L1615" target="_blank"><title>查看 Operator 格式定义</title><text x="114.0" y="313.0" font-size="22.5" font-weight="700" fill="#145B56" font-family='ui-monospace, "SFMono-Regular", Menlo, Consolas, "Courier New", monospace'>operators[0]</text></a>
+  <text x="114.0" y="345.0" font-size="18.5" font-weight="600" fill="#143F41">全连接算子</text>
+  <path d="M114.0 364.0H352.0" stroke="#D4E2DD" stroke-width="1.00"/>
+  <text x="114.0" y="393.0" font-size="15.8" font-weight="500" fill="#244955" font-family='ui-monospace, "SFMono-Regular", Menlo, Consolas, "Courier New", monospace'>inputs = [0, 1, -1]</text>
+  <text x="114.0" y="422.0" font-size="15.8" font-weight="500" fill="#244955" font-family='ui-monospace, "SFMono-Regular", Menlo, Consolas, "Courier New", monospace'>outputs = [2]</text>
+  <text x="114.0" y="451.0" font-size="15.8" font-weight="500" fill="#244955" font-family='ui-monospace, "SFMono-Regular", Menlo, Consolas, "Courier New", monospace'>opcode_index = 0</text>
+  <path d="M114.0 471.0H352.0" stroke="#D4E2DD" stroke-width="1.00"/>
+  <text x="114.0" y="498.0" font-size="14.8" font-weight="400" fill="#526870">−1 表示省略可选的偏置输入。</text>
+  <text x="114.0" y="520.0" font-size="14.8" font-weight="400" fill="#526870">本例无融合激活函数。</text>
+  <rect x="504.0" y="236.0" width="330.0" height="320.0" rx="9.0" fill="#F0F6F9" stroke="#9BB6C3" stroke-width="1.35"/>
+  <a href="https://github.com/yuxuetr/parse-litertlm/blob/v0.7.0/schemas/tflite_schema.fbs#L293" target="_blank"><title>查看 Tensor 格式定义</title><text x="522.0" y="267.0" font-size="21.0" font-weight="700" fill="#2A5467" font-family='ui-monospace, "SFMono-Regular", Menlo, Consolas, "Courier New", monospace'>tensors[]</text></a>
+  <rect x="522.0" y="280.0" width="294.0" height="75.0" rx="7.0" fill="#FFFFFF" stroke="#A6BFC6" stroke-width="1.15"/>
+  <text x="536.0" y="307.0" font-size="17.8" font-weight="700" fill="#2A5467">[0]  输入张量 x</text>
+  <text x="536.0" y="336.0" font-size="14.8" font-weight="500" fill="#244955" font-family='ui-monospace, "SFMono-Regular", Menlo, Consolas, "Courier New", monospace'>FLOAT32 [1, 4]  buffer=0</text>
+  <rect x="522.0" y="370.0" width="294.0" height="75.0" rx="7.0" fill="#FFF2DC" stroke="#BF8443" stroke-width="1.80"/>
+  <text x="536.0" y="397.0" font-size="17.8" font-weight="700" fill="#8E4F12">[1]  权重张量 W</text>
+  <text x="536.0" y="426.0" font-size="14.8" font-weight="500" fill="#244955" font-family='ui-monospace, "SFMono-Regular", Menlo, Consolas, "Courier New", monospace'>FLOAT32 [3, 4]  buffer=1</text>
+  <rect x="522.0" y="460.0" width="294.0" height="75.0" rx="7.0" fill="#FFFFFF" stroke="#A6BFC6" stroke-width="1.15"/>
+  <text x="536.0" y="487.0" font-size="17.8" font-weight="700" fill="#2A5467">[2]  输出张量 y</text>
+  <text x="536.0" y="516.0" font-size="14.8" font-weight="500" fill="#244955" font-family='ui-monospace, "SFMono-Regular", Menlo, Consolas, "Courier New", monospace'>FLOAT32 [1, 3]  buffer=0</text>
+  <path d="M522 317H375" fill="none" stroke="#145B56" stroke-width="2.00" marker-end="url(#flow-head)"/>
+  <text x="437.5" y="307.0" font-size="15.2" font-weight="600" fill="#145B56" text-anchor="middle">读取 x</text>
+  <path d="M522 407H375" fill="none" stroke="#145B56" stroke-width="2.00" marker-end="url(#flow-head)"/>
+  <text x="437.5" y="397.0" font-size="15.2" font-weight="600" fill="#145B56" text-anchor="middle">读取 W</text>
+  <path d="M371 497H518" fill="none" stroke="#145B56" stroke-width="2.00" marker-end="url(#flow-head)"/>
+  <text x="437.5" y="487.0" font-size="15.2" font-weight="600" fill="#145B56" text-anchor="middle">写入 y</text>
+  <rect x="964.0" y="236.0" width="306.0" height="320.0" rx="9.0" fill="#FCF8F1" stroke="#CBB492" stroke-width="1.35"/>
+  <a href="https://github.com/yuxuetr/parse-litertlm/blob/v0.7.0/schemas/tflite_schema.fbs#L1690" target="_blank"><title>查看 Buffer 格式定义</title><text x="982.0" y="269.0" font-size="21.0" font-weight="700" fill="#8E4F12" font-family='ui-monospace, "SFMono-Regular", Menlo, Consolas, "Courier New", monospace'>buffers[]</text></a>
+  <text x="982.0" y="296.0" font-size="15.8" font-weight="600" fill="#6D583F">模型级缓冲区</text>
+  <rect x="982.0" y="310.0" width="270.0" height="62.0" rx="6.0" fill="#FFFFFF" stroke="#CBB492" stroke-width="1.20"/>
+  <text x="996.0" y="335.0" font-size="16.8" font-weight="700" fill="#6D583F">[0]  空缓冲区</text>
+  <text x="996.0" y="359.0" font-size="14.3" font-weight="400" fill="#526870">输入、输出值在运行时提供或产生。</text>
+  <rect x="982.0" y="382.0" width="270.0" height="110.0" rx="6.0" fill="#FFF2DC" stroke="#BF8443" stroke-width="1.80"/>
+  <text x="996.0" y="409.0" font-size="18.5" font-weight="700" fill="#8E4F12">[1]  权重字节</text>
+  <text x="996.0" y="441.0" font-size="16.2" font-weight="700" fill="#8E4F12" font-family='ui-monospace, "SFMono-Regular", Menlo, Consolas, "Courier New", monospace'>Buffer.data</text>
+  <text x="996.0" y="469.0" font-size="15.5" font-weight="500" fill="#244955">3 × 4 × 4 字节 = 48 字节</text>
+  <text x="982.0" y="531.0" font-size="14.8" font-weight="500" fill="#526870">不同张量可引用同一个缓冲区。</text>
+  <path d="M816 407H978" fill="none" stroke="#945310" stroke-width="2.20" stroke-dasharray="6 4" marker-end="url(#ref-head)"/>
+  <text x="909.5" y="397.0" font-size="13.6" font-weight="700" fill="#945310" text-anchor="middle" font-family='ui-monospace, "SFMono-Regular", Menlo, Consolas, "Courier New", monospace'>buffer = 1</text>
+  <rect x="69.0" y="608.0" width="294.0" height="102.0" rx="7.0" fill="#FFFFFF" stroke="#ACBFC3" stroke-width="1.20"/>
+  <a href="https://github.com/yuxuetr/parse-litertlm/blob/v0.7.0/schemas/tflite_schema.fbs#L1578" target="_blank"><title>查看 OperatorCode 格式定义</title><text x="85.0" y="636.0" font-size="17.0" font-weight="700" fill="#143F41" font-family='ui-monospace, "SFMono-Regular", Menlo, Consolas, "Courier New", monospace'>operator_codes[0]</text></a>
+  <text x="85.0" y="665.0" font-size="14.8" font-weight="500" fill="#244955">FULLY_CONNECTED  ·  version 1</text>
+  <text x="85.0" y="689.0" font-size="13.8" font-weight="400" fill="#526870">算子实例通过 opcode_index 选择类型。</text>
+  <rect x="377.0" y="608.0" width="294.0" height="102.0" rx="7.0" fill="#FFFFFF" stroke="#ACBFC3" stroke-width="1.20"/>
+  <a href="https://github.com/yuxuetr/parse-litertlm/blob/v0.7.0/schemas/tflite_schema.fbs#L1736" target="_blank"><title>查看 SignatureDef 格式定义</title><text x="393.0" y="636.0" font-size="17.0" font-weight="700" fill="#143F41" font-family='ui-monospace, "SFMono-Regular", Menlo, Consolas, "Courier New", monospace'>signature_defs[]</text></a>
+  <text x="393.0" y="665.0" font-size="14.8" font-weight="500" fill="#244955">可选签名关联子图和输入输出名称。</text>
+  <text x="393.0" y="689.0" font-size="13.8" font-weight="400" fill="#526870">签名端口使用对应子图的张量索引。</text>
+  <rect x="685.0" y="608.0" width="260.0" height="102.0" rx="7.0" fill="#FFFFFF" stroke="#ACBFC3" stroke-width="1.20"/>
+  <a href="https://github.com/yuxuetr/parse-litertlm/blob/v0.7.0/schemas/tflite_schema.fbs#L1717" target="_blank"><title>查看 Metadata 格式定义</title><text x="701.0" y="636.0" font-size="17.0" font-weight="700" fill="#143F41" font-family='ui-monospace, "SFMono-Regular", Menlo, Consolas, "Courier New", monospace'>metadata[]</text></a>
+  <text x="701.0" y="665.0" font-size="14.8" font-weight="500" fill="#244955">可选模型级元数据。</text>
+  <text x="701.0" y="689.0" font-size="13.8" font-weight="400" fill="#526870">每项记录名称和缓冲区索引。</text>
+  <rect x="959.0" y="608.0" width="311.0" height="102.0" rx="7.0" fill="#FFFFFF" stroke="#ACBFC3" stroke-width="1.20"/>
+  <a href="https://github.com/yuxuetr/parse-litertlm/blob/v0.7.0/schemas/tflite_schema.fbs#L1707" target="_blank"><title>查看 ExternalBuffer 格式定义</title><text x="975.0" y="636.0" font-size="17.0" font-weight="700" fill="#143F41" font-family='ui-monospace, "SFMono-Regular", Menlo, Consolas, "Courier New", monospace'>external_buffers[]</text></a>
+  <text x="975.0" y="665.0" font-size="14.8" font-weight="500" fill="#244955">可选的外部权重引用。</text>
+  <text x="975.0" y="689.0" font-size="13.8" font-weight="400" fill="#526870">external_buffer_groups[] 标识所属组。</text>
+  <path d="M224 534V604" fill="none" stroke="#945310" stroke-width="2.10" stroke-dasharray="6 4" marker-end="url(#ref-head)"/>
+  <text x="49.0" y="770.0" font-size="16.8" font-weight="700" fill="#143F41">同文件追加权重（可选）</text>
+  <text x="49.0" y="796.0" font-size="15.8" font-weight="400" fill="#526870">Buffer.offset / size 可定位 FlatBuffer 之外、仍在本文件内的权重字节。本图中的 W 采用 Buffer.data 内联存储。</text>
+</svg>
