@@ -134,6 +134,19 @@ cd parse-litertlm
 cargo install --path . --locked
 ```
 
+### Agent Skill
+
+This repository ships an Agent Skill at [`skills/parse-litertlm/SKILL.md`](skills/parse-litertlm/SKILL.md) teaching AI coding agents how to run `parse-litertlm` commands, interpret JSON outputs, and handle exit codes:
+
+```bash
+# Install via skills CLI (works with Antigravity, Claude Code, Codex, Cursor, etc.)
+npx skills add yuxuetr/parse-litertlm
+
+# Or copy manually (e.g., Antigravity / Claude Code)
+mkdir -p ~/.gemini/skills/parse-litertlm
+cp skills/parse-litertlm/SKILL.md ~/.gemini/skills/parse-litertlm/SKILL.md
+```
+
 ---
 
 ## CLI Quick Start
@@ -267,6 +280,7 @@ fn inspect_model(model_path: &str, hf_config_path: Option<&str>) -> Result<(), p
 | `src/export.rs` | Terminal summaries (`inspect`, `arch`) and Graphviz DOT exporters (op-level & architecture-level) |
 | `src/main.rs` | `parse-litertlm` CLI (`inspect`, `arch`, `dag`, `dot`, `diff`) |
 | `schemas/` & `scripts/gen_schemas.sh` | Vendored upstream LiteRT-LM / LiteRT `.fbs` & `.proto` schemas and FlatBuffers codegen helper |
+| `skills/parse-litertlm/SKILL.md` | Agent Skill for AI coding assistants (command mapping, JSON contracts, workflow, and exit codes) |
 | `docs/design.md` | Full technical design specification (v0.1 – v0.7) |
 
 ---

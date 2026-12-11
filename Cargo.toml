@@ -23,6 +23,7 @@ exclude = [
   "fuzz/*",
   "schemas/*",
   "scripts/*",
+  "skills/*",
 ]
 
 [dependencies]

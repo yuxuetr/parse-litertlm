@@ -134,6 +134,19 @@ cd parse-litertlm
 cargo install --path . --locked
 ```
 
+### Agent Skill
+
+本仓库内置了面向 AI 编程助手的 Agent Skill（[`skills/parse-litertlm/SKILL.md`](skills/parse-litertlm/SKILL.md)），涵盖命令映射、JSON 结构契约、分析流程与退出码处理：
+
+```bash
+# 通过 skills CLI 一键安装（兼容 Antigravity、Claude Code、Codex、Cursor 等）
+npx skills add yuxuetr/parse-litertlm
+
+# 或手动复制到本机技能目录（例如 Antigravity / Claude Code）
+mkdir -p ~/.gemini/skills/parse-litertlm
+cp skills/parse-litertlm/SKILL.md ~/.gemini/skills/parse-litertlm/SKILL.md
+```
+
 ---
 
 ## CLI 快速上手
@@ -232,6 +245,7 @@ fn inspect_model(model_path: &str, hf_config_path: Option<&str>) -> Result<(), p
 | `src/export.rs` | 终端摘要（`inspect`、`arch`）与 Graphviz DOT 导出器（算子级与架构级） |
 | `src/main.rs` | `parse-litertlm` 命令行入口（`inspect`、`arch`、`dag`、`dot`、`diff`） |
 | `schemas/` 与 `scripts/gen_schemas.sh` | 上游 LiteRT-LM / LiteRT `.fbs` 与 `.proto` 定义及 FlatBuffers 代码生成脚本 |
+| `skills/parse-litertlm/SKILL.md` | 面向 AI 编程助手的 Agent Skill（命令映射、JSON 契约、排查流程与退出码规范） |
 | `docs/design.md` | 完整技术设计文档（v0.1 – v0.7） |
 
 ---
