@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000" width="1600" height="1000" role="img" aria-labelledby="svg-title svg-desc" xml:space="preserve">
-  <title id="svg-title">parse-litertlm 0.7.0 Architecture Diagram</title>
-  <desc id="svg-desc">Rust parse-litertlm 0.7.0 zero-copy binary parser and neural architecture recovery architecture diagram: read-only mmap inputs (.litertlm bundle, standalone .tflite, optional local HF config.json) flow through Layer 1 Container, Protobuf, and Tokenizer decoders, Layer 2 ModelDag (SignatureDefs, state feedback loops, call graph, deduplicated weights), Layer 3 SubgraphDag (all 80 non-empty BuiltinOptions/BuiltinOptions2, FlexBuffers custom/composite attrs, tensor quantization, sparsity, and tiny inline control constants), Layer 4 semantic architecture recovery (residual spine, GDN/QSA/SWA/KV-Shared/MoE/PLE/ViT, quantization audit, and offline tri-state HF config reconciliation), to CLI and Rust library outputs (inspect, dag, dot, arch).</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1200" width="1600" height="1200" role="img" aria-labelledby="svg-title svg-desc" xml:space="preserve">
+  <title id="svg-title">parse-litertlm 0.7.0 Architecture Diagram LiteRT-LM / TFLite Binary Parser &amp; Architecture Recoverer架构图</title>
+  <desc id="svg-desc">Rust parse-litertlm 0.7.0 binary parser and neural architecture recovery architecture diagram: read-only mmap inputs (.litertlm bundle skipping bulk weights by default unless --verify-sha256 is set, standalone .tflite via TFL3, and optional local HF config.json) feed Binary Decoders (Container Parser, Protobuf Decoders, Tokenizer Decoders with unidirectional token ID resolution, and TFLite Parser decoding 80 non-deprecated, non-empty option tables) to construct the nested 3-layer structured DAG IR (ContainerDag enclosing ModelDag enclosing SubgraphDag, plus container metadata). Direct DAG outputs serve inspect, dag JSON (ContainerDag or ModelDag), and default dot --level op; Level-4 Semantic Architecture Recovery (src/arch/) consumes ContainerDag or standalone ModelDag to produce ArchitectureReport with quantization audit, static memory_estimate, multimodal Audio/MTP/Adapters, and optional 4-status HF Config Reconciliation (src/hf_config.rs), feeding dot (--level arch/--layer), arch (text/JSON/--html/--model-explorer-json with selected ModelDags), and diff A B (src/diff.rs).</desc>
   <defs>
     <style><![CDATA[
       @keyframes archFlow {
@@ -17,10 +17,10 @@
     <pattern id="bg-dots" width="20" height="20" patternUnits="userSpaceOnUse">
       <circle cx="2" cy="2" r="0.85" fill="#CBD5E1" fill-opacity="0.38"/>
     </pattern>
-    <filter id="card-shadow" filterUnits="userSpaceOnUse" x="-20" y="-20" width="1640" height="1040">
+    <filter id="card-shadow" filterUnits="userSpaceOnUse" x="-20" y="-20" width="1640" height="1240">
       <feDropShadow dx="0" dy="2" stdDeviation="2.5" flood-color="#0F172A" flood-opacity="0.08"/>
     </filter>
-    <filter id="main-glow" filterUnits="userSpaceOnUse" x="-20" y="-20" width="1640" height="1040">
+    <filter id="main-glow" filterUnits="userSpaceOnUse" x="-20" y="-20" width="1640" height="1240">
       <feDropShadow dx="0" dy="0" stdDeviation="2.2" flood-color="#FB923C" flood-opacity="0.22"/>
     </filter>
     <marker id="arrow-main" viewBox="0 0 12 12" refX="9.8" refY="6" markerWidth="7.5" markerHeight="7.5" orient="auto-start-reverse">
@@ -32,286 +32,286 @@
     <marker id="arrow-dash" viewBox="0 0 12 12" refX="9.8" refY="6" markerWidth="7.0" markerHeight="7.0" orient="auto-start-reverse">
       <path d="M 1.5 2 L 10.2 6 L 1.5 10 z" fill="#F8FAFC" stroke="#64748B" stroke-width="1.5" stroke-linejoin="round"/>
     </marker>
-    <clipPath id="clip-litertlm_file"><rect x="493.2" y="116.0" width="378.6" height="62.0" rx="8"/></clipPath>
-    <clipPath id="clip-container"><rect x="449.9" y="257.0" width="335.2" height="62.0" rx="8"/></clipPath>
-    <clipPath id="clip-model_graph"><rect x="656.0" y="398.0" width="422.0" height="62.0" rx="8"/></clipPath>
-    <clipPath id="clip-op_options"><rect x="656.0" y="538.0" width="422.0" height="62.0" rx="8"/></clipPath>
-    <clipPath id="clip-arch_recovery"><rect x="656.0" y="679.0" width="422.0" height="62.0" rx="8"/></clipPath>
-    <clipPath id="clip-out_arch"><rect x="1144.2" y="820.0" width="356.9" height="62.0" rx="8"/></clipPath>
+    <clipPath id="clip-litertlm_file"><rect x="601.8" y="111.0" width="487.1" height="62.0" rx="8"/></clipPath>
+    <clipPath id="clip-tflite_parser"><rect x="222.0" y="253.0" width="302.6" height="62.0" rx="8"/></clipPath>
+    <clipPath id="clip-container_parser"><rect x="656.0" y="253.0" width="281.0" height="62.0" rx="8"/></clipPath>
+    <clipPath id="clip-subgraph_dag"><rect x="536.6" y="594.0" width="704.1" height="62.0" rx="8"/></clipPath>
+    <clipPath id="clip-arch_recovery"><rect x="732.0" y="846.0" width="368.7" height="62.0" rx="8"/></clipPath>
+    <clipPath id="clip-out_arch"><rect x="981.5" y="1015.0" width="281.0" height="62.0" rx="8"/></clipPath>
   </defs>
-  <rect x="0" y="0" width="1600" height="1000" fill="#F8FAFC"/>
-  <rect x="0" y="0" width="1600" height="1000" fill="url(#bg-dots)"/>
+  <rect x="0" y="0" width="1600" height="1200" fill="#F8FAFC"/>
+  <rect x="0" y="0" width="1600" height="1200" fill="url(#bg-dots)"/>
   <g id="header">
     <rect x="24" y="16" width="5" height="48" rx="2.5" fill="#EA580C"/>
     <text x="40" y="37" font-size="23" font-weight="800" fill="#0F172A"><tspan font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace'>parse-litertlm 0.7.0 Architecture Diagram</tspan></text>
-    <text x="40" y="60" font-size="13.5" font-weight="500" fill="#475569"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>Zero-copy pure-Rust pipeline: read-only&#160;</tspan><tspan font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace'>mmap</tspan><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>&#160;(.litertlm / .tflite) → 3-layer lossless DAG IR → Level-4 architecture recovery &amp; offline HF reconciliation</tspan></text>
+    <text x="40" y="60" font-size="13.5" font-weight="500" fill="#475569"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>Read-only&#160;</tspan><tspan font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace'>mmap</tspan><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>&#160;(skips bulk weights by default) → Binary Decoders → Nested 3-Layer DAG IR → Level-4 Arch, Memory &amp; HF Check → CLI &amp; Library</tspan></text>
   </g>
   <g id="lanes">
-    <rect x="24" y="80.0" width="1552" height="134.7" rx="10" fill="#F0F7FF" stroke="#93C5FD" stroke-width="1.2" stroke-dasharray="6 4"/>
-    <path d="M 34.0 80.8 L 196.0 80.8 L 196.0 213.9 L 34.0 213.9 Q 24.8 213.9 24.8 204.7 L 24.8 90.0 Q 24.8 80.8 34.0 80.8 Z" fill="#E0EFFE"/>
-    <rect x="25" y="88.0" width="4.5" height="118.7" rx="2.2" fill="#0284C7"/>
-    <line x1="196" y1="86.0" x2="196" y2="208.7" stroke="#93C5FD" stroke-width="1.2" stroke-dasharray="4 3"/>
-    <text x="39" y="142.8" font-size="13.5" font-weight="700" fill="#0F172A"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>Inputs &amp;</tspan></text>
-    <text x="39" y="160.8" font-size="11.5" font-weight="500" fill="#334155"><tspan font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace'>Zero-Copy I/O</tspan></text>
-    <rect x="24" y="220.7" width="1552" height="134.7" rx="10" fill="#ECFDF5" stroke="#6EE7B7" stroke-width="1.2" stroke-dasharray="6 4"/>
-    <path d="M 34.0 221.5 L 196.0 221.5 L 196.0 354.6 L 34.0 354.6 Q 24.8 354.6 24.8 345.4 L 24.8 230.7 Q 24.8 221.5 34.0 221.5 Z" fill="#D1FAE5"/>
-    <rect x="25" y="228.7" width="4.5" height="118.7" rx="2.2" fill="#059669"/>
-    <line x1="196" y1="226.7" x2="196" y2="349.4" stroke="#6EE7B7" stroke-width="1.2" stroke-dasharray="4 3"/>
-    <text x="39" y="274.5" font-size="13.5" font-weight="700" fill="#0F172A"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>Layer 1:</tspan></text>
-    <text x="39" y="292.5" font-size="11.5" font-weight="500" fill="#334155"><tspan font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace'>Container &amp;</tspan></text>
-    <text x="39" y="310.5" font-size="11.5" font-weight="500" fill="#334155"><tspan font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace'>Metadata</tspan></text>
-    <rect x="24" y="361.4" width="1552" height="134.7" rx="10" fill="#F5F3FF" stroke="#C4B5FD" stroke-width="1.2" stroke-dasharray="6 4"/>
-    <path d="M 34.0 362.2 L 196.0 362.2 L 196.0 495.3 L 34.0 495.3 Q 24.8 495.3 24.8 486.1 L 24.8 371.4 Q 24.8 362.2 34.0 362.2 Z" fill="#EDE9FE"/>
-    <rect x="25" y="369.4" width="4.5" height="118.7" rx="2.2" fill="#7C3AED"/>
-    <line x1="196" y1="367.4" x2="196" y2="490.1" stroke="#C4B5FD" stroke-width="1.2" stroke-dasharray="4 3"/>
-    <text x="39" y="415.2" font-size="13.5" font-weight="700" fill="#0F172A"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>Layer 2:</tspan></text>
-    <text x="39" y="433.2" font-size="11.5" font-weight="500" fill="#334155"><tspan font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace'>Model Graph</tspan></text>
-    <text x="39" y="451.2" font-size="11.5" font-weight="500" fill="#334155"><tspan font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace'>(ModelDag)</tspan></text>
-    <rect x="24" y="502.1" width="1552" height="134.7" rx="10" fill="#FFFBEB" stroke="#FCD34D" stroke-width="1.2" stroke-dasharray="6 4"/>
-    <path d="M 34.0 502.9 L 196.0 502.9 L 196.0 636.0 L 34.0 636.0 Q 24.8 636.0 24.8 626.8 L 24.8 512.1 Q 24.8 502.9 34.0 502.9 Z" fill="#FEF3C7"/>
-    <rect x="25" y="510.1" width="4.5" height="118.7" rx="2.2" fill="#D97706"/>
-    <line x1="196" y1="508.1" x2="196" y2="630.8" stroke="#FCD34D" stroke-width="1.2" stroke-dasharray="4 3"/>
-    <text x="39" y="555.9" font-size="13.5" font-weight="700" fill="#0F172A"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>Layer 3:</tspan></text>
-    <text x="39" y="573.9" font-size="11.5" font-weight="500" fill="#334155"><tspan font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace'>Subgraph DAG</tspan></text>
-    <text x="39" y="591.9" font-size="11.5" font-weight="500" fill="#334155"><tspan font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace'>(SubgraphDag)</tspan></text>
-    <rect x="24" y="642.8" width="1552" height="134.7" rx="10" fill="#FFF1F2" stroke="#FDA4AF" stroke-width="1.2" stroke-dasharray="6 4"/>
-    <path d="M 34.0 643.6 L 196.0 643.6 L 196.0 776.7 L 34.0 776.7 Q 24.8 776.7 24.8 767.5 L 24.8 652.8 Q 24.8 643.6 34.0 643.6 Z" fill="#FFE4E6"/>
-    <rect x="25" y="650.8" width="4.5" height="118.7" rx="2.2" fill="#E11D48"/>
-    <line x1="196" y1="648.8" x2="196" y2="771.5" stroke="#FDA4AF" stroke-width="1.2" stroke-dasharray="4 3"/>
-    <text x="39" y="696.6" font-size="13.5" font-weight="700" fill="#0F172A"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>Layer 4:</tspan></text>
-    <text x="39" y="714.6" font-size="11.5" font-weight="500" fill="#334155"><tspan font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace'>Semantic Arch</tspan></text>
-    <text x="39" y="732.6" font-size="11.5" font-weight="500" fill="#334155"><tspan font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace'>&amp; Reconcile</tspan></text>
-    <rect x="24" y="783.5" width="1552" height="134.7" rx="10" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1.2" stroke-dasharray="6 4"/>
-    <path d="M 34.0 784.3 L 196.0 784.3 L 196.0 917.4 L 34.0 917.4 Q 24.8 917.4 24.8 908.2 L 24.8 793.5 Q 24.8 784.3 34.0 784.3 Z" fill="#E2E8F0"/>
-    <rect x="25" y="791.5" width="4.5" height="118.7" rx="2.2" fill="#475569"/>
-    <line x1="196" y1="789.5" x2="196" y2="912.2" stroke="#CBD5E1" stroke-width="1.2" stroke-dasharray="4 3"/>
-    <text x="39" y="837.4" font-size="13.5" font-weight="700" fill="#0F172A"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>CLI &amp; Rust</tspan></text>
-    <text x="39" y="855.4" font-size="11.5" font-weight="500" fill="#334155"><tspan font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace'>Library Outputs</tspan></text>
-    <text x="39" y="873.4" font-size="11.5" font-weight="500" fill="#334155"><tspan font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace'>export.rs&#160;</tspan><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>·&#160;</tspan><tspan font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace'>main.rs</tspan></text>
+    <rect x="24" y="80.0" width="1552" height="123.5" rx="10" fill="#F0F7FF" stroke="#93C5FD" stroke-width="1.2" stroke-dasharray="6 4"/>
+    <path d="M 34.0 80.8 L 196.0 80.8 L 196.0 202.7 L 34.0 202.7 Q 24.8 202.7 24.8 193.5 L 24.8 90.0 Q 24.8 80.8 34.0 80.8 Z" fill="#E0EFFE"/>
+    <rect x="25" y="88.0" width="4.5" height="107.5" rx="2.2" fill="#0284C7"/>
+    <line x1="196" y1="86.0" x2="196" y2="197.5" stroke="#93C5FD" stroke-width="1.2" stroke-dasharray="4 3"/>
+    <text x="39" y="137.2" font-size="13.5" font-weight="700" fill="#0F172A"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>Inputs &amp;</tspan></text>
+    <text x="39" y="155.2" font-size="11.5" font-weight="500" fill="#334155"><tspan font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace'>Read-Only I/O</tspan></text>
+    <rect x="24" y="209.5" width="1552" height="148.8" rx="10" fill="#ECFDF5" stroke="#6EE7B7" stroke-width="1.2" stroke-dasharray="6 4"/>
+    <path d="M 34.0 210.3 L 196.0 210.3 L 196.0 357.5 L 34.0 357.5 Q 24.8 357.5 24.8 348.3 L 24.8 219.5 Q 24.8 210.3 34.0 210.3 Z" fill="#D1FAE5"/>
+    <rect x="25" y="217.5" width="4.5" height="132.8" rx="2.2" fill="#059669"/>
+    <line x1="196" y1="215.5" x2="196" y2="352.3" stroke="#6EE7B7" stroke-width="1.2" stroke-dasharray="4 3"/>
+    <text x="39" y="279.4" font-size="13.5" font-weight="700" fill="#0F172A"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>Binary Parsers</tspan></text>
+    <text x="39" y="297.4" font-size="11.5" font-weight="500" fill="#334155"><tspan font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace'>&amp; Decoders</tspan></text>
+    <rect x="24" y="364.3" width="1552" height="414.1" rx="10" fill="#F5F3FF" stroke="#C4B5FD" stroke-width="1.2" stroke-dasharray="6 4"/>
+    <path d="M 34.0 365.1 L 196.0 365.1 L 196.0 777.6 L 34.0 777.6 Q 24.8 777.6 24.8 768.4 L 24.8 374.3 Q 24.8 365.1 34.0 365.1 Z" fill="#EDE9FE"/>
+    <rect x="25" y="372.3" width="4.5" height="398.1" rx="2.2" fill="#7C3AED"/>
+    <line x1="196" y1="370.3" x2="196" y2="772.4" stroke="#C4B5FD" stroke-width="1.2" stroke-dasharray="4 3"/>
+    <text x="39" y="557.9" font-size="13.5" font-weight="700" fill="#0F172A"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>Structured</tspan></text>
+    <text x="39" y="575.9" font-size="11.5" font-weight="500" fill="#334155"><tspan font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace'>3-Layer DAG IR</tspan></text>
+    <text x="39" y="593.9" font-size="11.5" font-weight="500" fill="#334155"><tspan font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace'>src/dag.rs&#160;</tspan><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>·&#160;</tspan><tspan font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace'>lib.rs</tspan></text>
+    <rect x="24" y="784.4" width="1552" height="185.3" rx="10" fill="#FFF1F2" stroke="#FDA4AF" stroke-width="1.2" stroke-dasharray="6 4"/>
+    <path d="M 34.0 785.2 L 196.0 785.2 L 196.0 968.9 L 34.0 968.9 Q 24.8 968.9 24.8 959.7 L 24.8 794.4 Q 24.8 785.2 34.0 785.2 Z" fill="#FFE4E6"/>
+    <rect x="25" y="792.4" width="4.5" height="169.3" rx="2.2" fill="#E11D48"/>
+    <line x1="196" y1="790.4" x2="196" y2="963.7" stroke="#FDA4AF" stroke-width="1.2" stroke-dasharray="4 3"/>
+    <text x="39" y="854.6" font-size="13.5" font-weight="700" fill="#0F172A"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>Layer 4:</tspan></text>
+    <text x="39" y="872.6" font-size="11.5" font-weight="500" fill="#334155"><tspan font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace'>Semantic Arch</tspan></text>
+    <text x="39" y="890.6" font-size="11.5" font-weight="500" fill="#334155"><tspan font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace'>&amp; Memory</tspan></text>
+    <text x="39" y="908.6" font-size="11.5" font-weight="500" fill="#334155"><tspan font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace'>src/arch/</tspan></text>
+    <rect x="24" y="975.7" width="1552" height="140.4" rx="10" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1.2" stroke-dasharray="6 4"/>
+    <path d="M 34.0 976.5 L 196.0 976.5 L 196.0 1115.3 L 34.0 1115.3 Q 24.8 1115.3 24.8 1106.1 L 24.8 985.7 Q 24.8 976.5 34.0 976.5 Z" fill="#E2E8F0"/>
+    <rect x="25" y="983.7" width="4.5" height="124.4" rx="2.2" fill="#475569"/>
+    <line x1="196" y1="981.7" x2="196" y2="1110.1" stroke="#CBD5E1" stroke-width="1.2" stroke-dasharray="4 3"/>
+    <text x="39" y="1023.4" font-size="13.5" font-weight="700" fill="#0F172A"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>CLI &amp; Library</tspan></text>
+    <text x="39" y="1041.4" font-size="11.5" font-weight="500" fill="#334155"><tspan font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace'>Outputs</tspan></text>
+    <text x="39" y="1059.4" font-size="11.5" font-weight="500" fill="#334155"><tspan font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace'>src/export/</tspan></text>
+    <text x="39" y="1077.4" font-size="11.5" font-weight="500" fill="#334155"><tspan font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace'>diff.rs&#160;</tspan><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>·&#160;</tspan><tspan font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace'>main.rs</tspan></text>
   </g>
   <g id="boxes">
-    <rect id="box-tflite_file" x="222.0" y="116.0" width="226.7" height="62.0" rx="8" fill="#F5FAFF" stroke="#38BDF8" stroke-width="1.35" stroke-dasharray="6 4"/>
-    <text x="335.4" y="136.0" text-anchor="middle" font-size="13.5" font-weight="700" fill="#1E293B"><tspan font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace'>Standalone .tflite</tspan></text>
-    <text x="335.4" y="151.5" text-anchor="middle" font-size="11.5" font-weight="400" fill="#475569"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>auto-detected via "TFL3"</tspan></text>
-    <text x="335.4" y="167.0" text-anchor="middle" font-size="11.5" font-weight="400" fill="#475569"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>zero-copy mmap slice</tspan></text>
-    <rect id="box-litertlm_file" x="493.2" y="116.0" width="378.6" height="62.0" rx="8" fill="#FFFFFF" stroke="#0284C7" stroke-width="2.2" filter="url(#card-shadow)"/>
-    <rect x="493.2" y="116.0" width="378.6" height="3.5" fill="#0284C7" clip-path="url(#clip-litertlm_file)"/>
-    <text x="682.5" y="137.0" text-anchor="middle" font-size="13.5" font-weight="700" fill="#0F172A"><tspan font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace'>.litertlm Bundle (mmap)</tspan></text>
-    <text x="682.5" y="152.5" text-anchor="middle" font-size="11.5" font-weight="400" fill="#334155"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>memmap2 read-only · zero weight paging</tspan></text>
-    <text x="682.5" y="168.0" text-anchor="middle" font-size="11.5" font-weight="400" fill="#334155"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>multi-GB models parsed in ms</tspan></text>
-    <rect id="box-hf_config" x="1155.1" y="116.0" width="346.0" height="62.0" rx="8" fill="#F5FAFF" stroke="#38BDF8" stroke-width="1.35" stroke-dasharray="6 4"/>
-    <text x="1328.1" y="136.0" text-anchor="middle" font-size="13.5" font-weight="700" fill="#1E293B"><tspan font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace'>Local HF config.json</tspan></text>
-    <text x="1328.1" y="151.5" text-anchor="middle" font-size="11.5" font-weight="400" fill="#475569"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>optional offline file or repo dir</tspan></text>
-    <text x="1328.1" y="167.0" text-anchor="middle" font-size="11.5" font-weight="400" fill="#475569"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>flat or multimodal nested JSON</tspan></text>
-    <rect id="box-container" x="449.9" y="257.0" width="335.2" height="62.0" rx="8" fill="#FFFFFF" stroke="#059669" stroke-width="1.85" filter="url(#card-shadow)"/>
-    <rect x="449.9" y="257.0" width="335.2" height="3.5" fill="#059669" clip-path="url(#clip-container)"/>
-    <text x="617.5" y="278.0" text-anchor="middle" font-size="13.5" font-weight="700" fill="#0F172A"><tspan font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace'>Container Parser</tspan></text>
-    <text x="617.5" y="293.5" text-anchor="middle" font-size="11.5" font-weight="400" fill="#334155"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>src/container.rs · 32B hdr · VData</tspan></text>
-    <text x="617.5" y="309.0" text-anchor="middle" font-size="11.5" font-weight="400" fill="#334155"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>Sections · TFLiteWeights · SHA-256</tspan></text>
-    <rect id="box-proto" x="829.6" y="257.0" width="335.2" height="62.0" rx="8" fill="#F2FBF7" stroke="#10B981" stroke-width="1.35" stroke-dasharray="5 3"/>
-    <text x="997.2" y="277.0" text-anchor="middle" font-size="13.5" font-weight="700" fill="#1E293B"><tspan font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace'>Protobuf Decoders</tspan></text>
-    <text x="997.2" y="292.5" text-anchor="middle" font-size="11.5" font-weight="400" fill="#475569"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>src/proto.rs (prost, no protoc)</tspan></text>
-    <text x="997.2" y="308.0" text-anchor="middle" font-size="11.5" font-weight="400" fill="#475569"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>LlmMetadataProto · ExecutorMetadataProto</tspan></text>
-    <rect id="box-tokenizer" x="1209.3" y="257.0" width="291.8" height="62.0" rx="8" fill="#F2FBF7" stroke="#10B981" stroke-width="1.35" stroke-dasharray="5 3"/>
-    <text x="1355.2" y="277.0" text-anchor="middle" font-size="13.5" font-weight="700" fill="#1E293B"><tspan font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace'>Tokenizer Decoders</tspan></text>
-    <text x="1355.2" y="292.5" text-anchor="middle" font-size="11.5" font-weight="400" fill="#475569"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>src/tokenizer.rs (flate2 / prost)</tspan></text>
-    <text x="1355.2" y="308.0" text-anchor="middle" font-size="11.5" font-weight="400" fill="#475569"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>HF_Tokenizer_Zlib · SP_Tokenizer</tspan></text>
-    <rect id="box-weight_registry" x="232.8" y="398.0" width="302.6" height="62.0" rx="18.5" fill="#FAF8FF" stroke="#8B5CF6" stroke-width="1.35" stroke-dasharray="5 3"/>
-    <line x1="240.3" y1="407.0" x2="240.3" y2="451.0" stroke="#8B5CF6" stroke-width="1.3" stroke-opacity="0.35" stroke-linecap="round"/>
-    <line x1="527.9" y1="407.0" x2="527.9" y2="451.0" stroke="#8B5CF6" stroke-width="1.3" stroke-opacity="0.35" stroke-linecap="round"/>
-    <text x="384.1" y="418.0" text-anchor="middle" font-size="13.5" font-weight="700" fill="#1E293B"><tspan font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace'>Weight Buffer Registry</tspan></text>
-    <text x="384.1" y="433.5" text-anchor="middle" font-size="11.5" font-weight="400" fill="#475569"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>dedup inline · v3c appended</tspan></text>
-    <text x="384.1" y="449.0" text-anchor="middle" font-size="11.5" font-weight="400" fill="#475569"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>v3d ExternalBufferGroups (bounds)</tspan></text>
-    <rect id="box-model_graph" x="656.0" y="398.0" width="422.0" height="62.0" rx="8" fill="#FFFFFF" stroke="#7C3AED" stroke-width="1.85" filter="url(#card-shadow)"/>
-    <rect x="656.0" y="398.0" width="422.0" height="3.5" fill="#7C3AED" clip-path="url(#clip-model_graph)"/>
-    <text x="867.0" y="419.0" text-anchor="middle" font-size="13.5" font-weight="700" fill="#0F172A"><tspan font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace'>Model Graph &amp; Signatures</tspan></text>
-    <text x="867.0" y="434.5" text-anchor="middle" font-size="11.5" font-weight="400" fill="#334155"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>src/tflite.rs · src/dag.rs</tspan></text>
-    <text x="867.0" y="450.0" text-anchor="middle" font-size="11.5" font-weight="400" fill="#334155"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>Model.metadata · SignatureDefs</tspan></text>
-    <rect id="box-state_calls" x="1155.1" y="398.0" width="346.0" height="62.0" rx="8" fill="#FAF8FF" stroke="#8B5CF6" stroke-width="1.35" stroke-dasharray="5 3"/>
-    <text x="1328.1" y="418.0" text-anchor="middle" font-size="13.5" font-weight="700" fill="#1E293B"><tspan font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace'>State &amp; Call Topology</tspan></text>
-    <text x="1328.1" y="433.5" text-anchor="middle" font-size="11.5" font-weight="400" fill="#475569"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>prefill→decode StateFeedbackEdges</tspan></text>
-    <text x="1328.1" y="449.0" text-anchor="middle" font-size="11.5" font-weight="400" fill="#475569"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>Cross-Subgraph Call Graph</tspan></text>
-    <rect id="box-tensor_meta" x="232.8" y="538.0" width="302.6" height="62.0" rx="8" fill="#FFFDF5" stroke="#F59E0B" stroke-width="1.35" stroke-dasharray="5 3"/>
-    <text x="384.1" y="558.0" text-anchor="middle" font-size="13.5" font-weight="700" fill="#1E293B"><tspan font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace'>Tensors &amp; Control Consts</tspan></text>
-    <text x="384.1" y="573.5" text-anchor="middle" font-size="11.5" font-weight="400" fill="#475569"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>Quant (blockwise/min/max) · Sparsity</tspan></text>
-    <text x="384.1" y="589.0" text-anchor="middle" font-size="11.5" font-weight="400" fill="#475569"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>Variant · &lt;=16 inline control consts</tspan></text>
-    <rect id="box-op_options" x="656.0" y="538.0" width="422.0" height="62.0" rx="8" fill="#FFFFFF" stroke="#D97706" stroke-width="1.85" filter="url(#card-shadow)"/>
-    <rect x="656.0" y="538.0" width="422.0" height="3.5" fill="#D97706" clip-path="url(#clip-op_options)"/>
-    <text x="867.0" y="559.0" text-anchor="middle" font-size="13.5" font-weight="700" fill="#0F172A"><tspan font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace'>Operators &amp; BuiltinOptions</tspan></text>
-    <text x="867.0" y="574.5" text-anchor="middle" font-size="11.5" font-weight="400" fill="#334155"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>all 80 non-empty BuiltinOptions (60)</tspan></text>
-    <text x="867.0" y="590.0" text-anchor="middle" font-size="11.5" font-weight="400" fill="#334155"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>&amp; BuiltinOptions2 (20) · Dataflow DAG</tspan></text>
-    <rect id="box-flex_custom" x="1155.1" y="538.0" width="346.0" height="62.0" rx="18.5" fill="#FFFDF5" stroke="#F59E0B" stroke-width="1.35" stroke-dasharray="5 3"/>
-    <line x1="1162.6" y1="547.0" x2="1162.6" y2="591.0" stroke="#F59E0B" stroke-width="1.3" stroke-opacity="0.35" stroke-linecap="round"/>
-    <line x1="1493.6" y1="547.0" x2="1493.6" y2="591.0" stroke="#F59E0B" stroke-width="1.3" stroke-opacity="0.35" stroke-linecap="round"/>
-    <text x="1328.1" y="558.0" text-anchor="middle" font-size="13.5" font-weight="700" fill="#1E293B"><tspan font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace'>Custom &amp; Composite Attrs</tspan></text>
-    <text x="1328.1" y="573.5" text-anchor="middle" font-size="11.5" font-weight="400" fill="#475569"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>FlexBuffers CUSTOM &amp; COMPOSITE</tspan></text>
-    <text x="1328.1" y="589.0" text-anchor="middle" font-size="11.5" font-weight="400" fill="#475569"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>raw hex fallback for opaque NPU ops</tspan></text>
-    <rect id="box-quant_audit" x="232.8" y="679.0" width="302.6" height="62.0" rx="8" fill="#FFF7F8" stroke="#FB7185" stroke-width="1.35" stroke-dasharray="5 3"/>
-    <text x="384.1" y="699.0" text-anchor="middle" font-size="13.5" font-weight="700" fill="#1E293B"><tspan font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace'>Quant &amp; Param Audit</tspan></text>
-    <text x="384.1" y="714.5" text-anchor="middle" font-size="11.5" font-weight="400" fill="#475569"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>logical params vs quant_scale_bytes</tspan></text>
-    <text x="384.1" y="730.0" text-anchor="middle" font-size="11.5" font-weight="400" fill="#475569"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>sparsity · quantized_bias_type</tspan></text>
-    <rect id="box-arch_recovery" x="656.0" y="679.0" width="422.0" height="62.0" rx="8" fill="#FFFFFF" stroke="#E11D48" stroke-width="1.85" filter="url(#card-shadow)"/>
-    <rect x="656.0" y="679.0" width="422.0" height="3.5" fill="#E11D48" clip-path="url(#clip-arch_recovery)"/>
-    <text x="867.0" y="700.0" text-anchor="middle" font-size="13.5" font-weight="700" fill="#0F172A"><tspan font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace'>Semantic Arch Recovery</tspan></text>
-    <text x="867.0" y="715.5" text-anchor="middle" font-size="11.5" font-weight="400" fill="#334155"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>src/arch.rs · Pipeline · Residual Spine</tspan></text>
-    <text x="867.0" y="731.0" text-anchor="middle" font-size="11.5" font-weight="400" fill="#334155"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>GDN · QSA · SWA · KV-Shared · MoE · PLE · ViT</tspan></text>
-    <rect id="box-hf_reconcile" x="1144.2" y="679.0" width="356.9" height="62.0" rx="8" fill="#FFF7F8" stroke="#FB7185" stroke-width="1.35" stroke-dasharray="6 4"/>
-    <text x="1322.7" y="699.0" text-anchor="middle" font-size="13.5" font-weight="700" fill="#1E293B"><tspan font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace'>Tri-State Reconciliation</tspan></text>
-    <text x="1322.7" y="714.5" text-anchor="middle" font-size="11.5" font-weight="400" fill="#475569"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>src/hf_config.rs · binary truth kept</tspan></text>
-    <text x="1322.7" y="730.0" text-anchor="middle" font-size="11.5" font-weight="400" fill="#475569"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>Match · Divergence · ConfigOnly · BinaryOnly</tspan></text>
-    <rect id="box-out_inspect" x="232.8" y="820.0" width="248.4" height="62.0" rx="8" fill="#F8FAFC" stroke="#64748B" stroke-width="1.35" stroke-dasharray="5 3"/>
-    <text x="357.0" y="840.0" text-anchor="middle" font-size="13.5" font-weight="700" fill="#1E293B"><tspan font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace'>inspect</tspan></text>
-    <text x="357.0" y="855.5" text-anchor="middle" font-size="11.5" font-weight="400" fill="#475569"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>sections · proto · attrs</tspan></text>
-    <text x="357.0" y="871.0" text-anchor="middle" font-size="11.5" font-weight="400" fill="#475569"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>tokenizer · ops summary</tspan></text>
-    <rect id="box-out_dag" x="525.8" y="820.0" width="248.4" height="62.0" rx="8" fill="#F8FAFC" stroke="#64748B" stroke-width="1.35" stroke-dasharray="5 3"/>
-    <text x="650.0" y="840.0" text-anchor="middle" font-size="13.5" font-weight="700" fill="#1E293B"><tspan font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace'>dag (JSON)</tspan></text>
-    <text x="650.0" y="855.5" text-anchor="middle" font-size="11.5" font-weight="400" fill="#475569"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>lossless 3-layer DAG IR</tspan></text>
-    <text x="650.0" y="871.0" text-anchor="middle" font-size="11.5" font-weight="400" fill="#475569"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>--compact · --section N</tspan></text>
-    <rect id="box-out_dot" x="818.8" y="820.0" width="270.1" height="62.0" rx="8" fill="#F8FAFC" stroke="#64748B" stroke-width="1.35" stroke-dasharray="5 3"/>
-    <text x="953.8" y="840.0" text-anchor="middle" font-size="13.5" font-weight="700" fill="#1E293B"><tspan font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace'>dot (Graphviz)</tspan></text>
-    <text x="953.8" y="855.5" text-anchor="middle" font-size="11.5" font-weight="400" fill="#475569"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>--level arch | --level op</tspan></text>
-    <text x="953.8" y="871.0" text-anchor="middle" font-size="11.5" font-weight="400" fill="#475569"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>--layer N · --op-range</tspan></text>
-    <rect id="box-out_arch" x="1144.2" y="820.0" width="356.9" height="62.0" rx="8" fill="#FFFFFF" stroke="#334155" stroke-width="1.85" filter="url(#card-shadow)"/>
-    <rect x="1144.2" y="820.0" width="356.9" height="3.5" fill="#475569" clip-path="url(#clip-out_arch)"/>
-    <text x="1322.7" y="841.0" text-anchor="middle" font-size="13.5" font-weight="700" fill="#0F172A"><tspan font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace'>arch [--json]</tspan></text>
-    <text x="1322.7" y="856.5" text-anchor="middle" font-size="11.5" font-weight="400" fill="#334155"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>pipeline · layers · quant</tspan></text>
-    <text x="1322.7" y="872.0" text-anchor="middle" font-size="11.5" font-weight="400" fill="#334155"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>sampler · HF config diff</tspan></text>
+    <rect id="box-container_dag" x="428.1" y="378.0" width="921.1" height="393.0" rx="8" fill="#FFFFFF" stroke="#7C3AED" stroke-width="2.2" filter="url(#card-shadow)"/>
+    <text x="888.7" y="396.8" text-anchor="middle" font-size="13.5" font-weight="700" fill="#0F172A"><tspan font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace'>ContainerDag (Layer 1&#160;</tspan><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>·&#160;</tspan><tspan font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace'>assembled by parse_litertlm_bytes)</tspan></text>
+    <text x="888.7" y="414.2" text-anchor="middle" font-size="11.5" font-weight="400" fill="#334155"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>owns container metadata, decoded proto/tokenizer &amp; models: Vec&lt;ModelDag&gt;</tspan></text>
+    <rect id="box-model_dag" x="482.4" y="492.0" width="812.6" height="171.0" rx="8" fill="#FFFFFF" stroke="#7C3AED" stroke-width="1.85" filter="url(#card-shadow)"/>
+    <text x="888.7" y="510.8" text-anchor="middle" font-size="13.5" font-weight="700" fill="#0F172A"><tspan font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace'>ModelDag (Layer 2&#160;</tspan><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>·&#160;</tspan><tspan font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace'>each TFLiteModel or standalone .tflite)</tspan></text>
+    <text x="888.7" y="528.2" text-anchor="middle" font-size="11.5" font-weight="400" fill="#334155"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>SignatureDefs · Model.metadata · WeightSummary (dedup/bounds) · StateFeedbackEdges · CallGraph</tspan></text>
+    <rect id="box-tflite_file" x="222.0" y="111.0" width="313.5" height="62.0" rx="8" fill="#F5FAFF" stroke="#38BDF8" stroke-width="1.35" stroke-dasharray="6 4"/>
+    <text x="378.8" y="131.0" text-anchor="middle" font-size="13.5" font-weight="700" fill="#1E293B"><tspan font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace'>Standalone .tflite</tspan></text>
+    <text x="378.8" y="146.5" text-anchor="middle" font-size="11.5" font-weight="400" fill="#475569"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>auto-detected via "TFL3"</tspan></text>
+    <text x="378.8" y="162.0" text-anchor="middle" font-size="11.5" font-weight="400" fill="#475569"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>read-only mmap slice</tspan></text>
+    <rect id="box-litertlm_file" x="601.8" y="111.0" width="487.1" height="62.0" rx="8" fill="#FFFFFF" stroke="#0284C7" stroke-width="2.2" filter="url(#card-shadow)"/>
+    <rect x="601.8" y="111.0" width="487.1" height="3.5" fill="#0284C7" clip-path="url(#clip-litertlm_file)"/>
+    <text x="845.3" y="132.0" text-anchor="middle" font-size="13.5" font-weight="700" fill="#0F172A"><tspan font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace'>.litertlm Bundle (mmap)</tspan></text>
+    <text x="845.3" y="147.5" text-anchor="middle" font-size="11.5" font-weight="400" fill="#334155"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>read-only mmap · skips bulk weights by default</tspan></text>
+    <text x="845.3" y="163.0" text-anchor="middle" font-size="11.5" font-weight="400" fill="#334155"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>--verify-sha256 reads hashed sections</tspan></text>
+    <rect id="box-hf_config" x="1165.9" y="111.0" width="346.0" height="62.0" rx="8" fill="#F5FAFF" stroke="#38BDF8" stroke-width="1.35" stroke-dasharray="6 4"/>
+    <text x="1338.9" y="131.0" text-anchor="middle" font-size="13.5" font-weight="700" fill="#1E293B"><tspan font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace'>Local HF config.json</tspan></text>
+    <text x="1338.9" y="146.5" text-anchor="middle" font-size="11.5" font-weight="400" fill="#475569"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>optional offline file or repo dir</tspan></text>
+    <text x="1338.9" y="162.0" text-anchor="middle" font-size="11.5" font-weight="400" fill="#475569"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>flat or multimodal nested JSON</tspan></text>
+    <rect id="box-tflite_parser" x="222.0" y="253.0" width="302.6" height="62.0" rx="8" fill="#FFFFFF" stroke="#059669" stroke-width="1.85" filter="url(#card-shadow)"/>
+    <rect x="222.0" y="253.0" width="302.6" height="3.5" fill="#059669" clip-path="url(#clip-tflite_parser)"/>
+    <text x="373.3" y="274.0" text-anchor="middle" font-size="13.5" font-weight="700" fill="#0F172A"><tspan font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace'>TFLite Parser</tspan></text>
+    <text x="373.3" y="289.5" text-anchor="middle" font-size="11.5" font-weight="400" fill="#334155"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>src/tflite.rs · 80 non-deprecated,</tspan></text>
+    <text x="373.3" y="305.0" text-anchor="middle" font-size="11.5" font-weight="400" fill="#334155"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>non-empty opts (60+20) · FlexBuffers</tspan></text>
+    <rect id="box-container_parser" x="656.0" y="253.0" width="281.0" height="62.0" rx="8" fill="#FFFFFF" stroke="#059669" stroke-width="1.85" filter="url(#card-shadow)"/>
+    <rect x="656.0" y="253.0" width="281.0" height="3.5" fill="#059669" clip-path="url(#clip-container_parser)"/>
+    <text x="796.5" y="274.0" text-anchor="middle" font-size="13.5" font-weight="700" fill="#0F172A"><tspan font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace'>Container Parser</tspan></text>
+    <text x="796.5" y="289.5" text-anchor="middle" font-size="11.5" font-weight="400" fill="#334155"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>src/container.rs · 32B hdr · VData</tspan></text>
+    <text x="796.5" y="305.0" text-anchor="middle" font-size="11.5" font-weight="400" fill="#334155"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>sections · TFLiteWeights · SHA-256</tspan></text>
+    <rect id="box-proto_decoder" x="992.3" y="253.0" width="240.3" height="62.0" rx="8" fill="#F2FBF7" stroke="#10B981" stroke-width="1.35" stroke-dasharray="5 3"/>
+    <text x="1112.5" y="273.0" text-anchor="middle" font-size="13.5" font-weight="700" fill="#1E293B"><tspan font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace'>Protobuf Decoders</tspan></text>
+    <text x="1112.5" y="288.5" text-anchor="middle" font-size="11.5" font-weight="400" fill="#475569"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>src/proto.rs (prost, no protoc)</tspan></text>
+    <text x="1112.5" y="304.0" text-anchor="middle" font-size="11.5" font-weight="400" fill="#475569"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>LlmMetadata · ExecutorMetadata</tspan></text>
+    <rect id="box-tokenizer_decoder" x="1269.2" y="253.0" width="254.8" height="62.0" rx="8" fill="#F2FBF7" stroke="#10B981" stroke-width="1.35" stroke-dasharray="5 3"/>
+    <text x="1396.6" y="273.0" text-anchor="middle" font-size="13.5" font-weight="700" fill="#1E293B"><tspan font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace'>Tokenizer Decoders</tspan></text>
+    <text x="1396.6" y="288.5" text-anchor="middle" font-size="11.5" font-weight="400" fill="#475569"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>src/tokenizer.rs (flate2 / prost)</tspan></text>
+    <text x="1396.6" y="304.0" text-anchor="middle" font-size="11.5" font-weight="400" fill="#475569"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>HF_Tokenizer_Zlib · SP_Tokenizer</tspan></text>
+    <rect id="box-subgraph_dag" x="536.6" y="594.0" width="704.1" height="62.0" rx="8" fill="#FFFFFF" stroke="#7C3AED" stroke-width="1.85" filter="url(#card-shadow)"/>
+    <rect x="536.6" y="594.0" width="704.1" height="3.5" fill="#7C3AED" clip-path="url(#clip-subgraph_dag)"/>
+    <text x="888.7" y="615.0" text-anchor="middle" font-size="13.5" font-weight="700" fill="#0F172A"><tspan font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace'>SubgraphDag (Layer 3&#160;</tspan><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>·&#160;</tspan><tspan font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace'>nested in ModelDag.subgraphs)</tspan></text>
+    <text x="888.7" y="630.5" text-anchor="middle" font-size="11.5" font-weight="400" fill="#334155"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>ops &amp; 80 non-deprecated, non-empty option tables · tensors &amp; dataflow edges</tspan></text>
+    <text x="888.7" y="646.0" text-anchor="middle" font-size="11.5" font-weight="400" fill="#334155"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>quant/sparsity (per-channel arrays opt-in) · &lt;=16 inline consts · FlexBuffers / 64B raw hex</tspan></text>
+    <rect id="box-container_meta" x="482.4" y="718.0" width="812.6" height="46.0" rx="8" fill="#FAF8FF" stroke="#8B5CF6" stroke-width="1.35" stroke-dasharray="5 3"/>
+    <text x="888.7" y="736.8" text-anchor="middle" font-size="13.5" font-weight="700" fill="#1E293B"><tspan font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace'>Container Metadata &amp; Integrity Fields (on ContainerDag)</tspan></text>
+    <text x="888.7" y="754.2" text-anchor="middle" font-size="11.5" font-weight="400" fill="#475569"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>format_version · sections · weight_sections · llm_metadata · executor_metadata · tokenizer · sha256_checks</tspan></text>
+    <rect id="box-quant_memory" x="439.0" y="846.0" width="237.5" height="62.0" rx="8" fill="#FFF7F8" stroke="#FB7185" stroke-width="1.35" stroke-dasharray="5 3"/>
+    <text x="557.8" y="866.0" text-anchor="middle" font-size="13.5" font-weight="700" fill="#1E293B"><tspan font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace'>Quant &amp; Memory Est.</tspan></text>
+    <text x="557.8" y="881.5" text-anchor="middle" font-size="11.5" font-weight="400" fill="#475569"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>arch/quant.rs · memory.rs</tspan></text>
+    <text x="557.8" y="897.0" text-anchor="middle" font-size="11.5" font-weight="400" fill="#475569"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>params/scales · KV/act peak</tspan></text>
+    <rect id="box-arch_recovery" x="732.0" y="846.0" width="368.7" height="62.0" rx="8" fill="#FFFFFF" stroke="#E11D48" stroke-width="1.85" filter="url(#card-shadow)"/>
+    <rect x="732.0" y="846.0" width="368.7" height="3.5" fill="#E11D48" clip-path="url(#clip-arch_recovery)"/>
+    <text x="916.4" y="867.0" text-anchor="middle" font-size="13.5" font-weight="700" fill="#0F172A"><tspan font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace'>Semantic Arch Recovery</tspan></text>
+    <text x="916.4" y="882.5" text-anchor="middle" font-size="11.5" font-weight="400" fill="#334155"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>src/arch/ → ArchitectureReport · Pipeline · Spine</tspan></text>
+    <text x="916.4" y="898.0" text-anchor="middle" font-size="11.5" font-weight="400" fill="#334155"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>GDN·QSA·SWA·MoE·PLE·ViT · Audio·MTP·Adapters</tspan></text>
+    <rect id="box-hf_reconcile" x="1227.8" y="846.0" width="296.2" height="62.0" rx="8" fill="#FFF7F8" stroke="#FB7185" stroke-width="1.35" stroke-dasharray="6 4"/>
+    <text x="1375.9" y="866.0" text-anchor="middle" font-size="13.5" font-weight="700" fill="#1E293B"><tspan font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace'>HF Config Reconciliation</tspan></text>
+    <text x="1375.9" y="881.5" text-anchor="middle" font-size="11.5" font-weight="400" fill="#475569"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>src/hf_config.rs · binary truth kept</tspan></text>
+    <text x="1375.9" y="897.0" text-anchor="middle" font-size="11.5" font-weight="400" fill="#475569"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>Match·Divergence·ConfigOnly·BinaryOnly</tspan></text>
+    <rect id="box-out_inspect" x="222.0" y="1015.0" width="220.7" height="62.0" rx="8" fill="#F8FAFC" stroke="#64748B" stroke-width="1.35" stroke-dasharray="5 3"/>
+    <text x="332.4" y="1035.0" text-anchor="middle" font-size="13.5" font-weight="700" fill="#1E293B"><tspan font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace'>inspect</tspan></text>
+    <text x="332.4" y="1050.5" text-anchor="middle" font-size="11.5" font-weight="400" fill="#475569"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>ContainerDag / ModelDag</tspan></text>
+    <text x="332.4" y="1066.0" text-anchor="middle" font-size="11.5" font-weight="400" fill="#475569"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>sections · proto · tokenizer</tspan></text>
+    <rect id="box-out_dag" x="460.7" y="1015.0" width="215.9" height="62.0" rx="8" fill="#F8FAFC" stroke="#64748B" stroke-width="1.35" stroke-dasharray="5 3"/>
+    <text x="568.6" y="1035.0" text-anchor="middle" font-size="13.5" font-weight="700" fill="#1E293B"><tspan font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace'>dag (JSON)</tspan></text>
+    <text x="568.6" y="1050.5" text-anchor="middle" font-size="11.5" font-weight="400" fill="#475569"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>ContainerDag or ModelDag</tspan></text>
+    <text x="568.6" y="1066.0" text-anchor="middle" font-size="11.5" font-weight="400" fill="#475569"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>--compact · --section N</tspan></text>
+    <rect id="box-out_dot" x="710.2" y="1015.0" width="237.5" height="62.0" rx="8" fill="#F8FAFC" stroke="#64748B" stroke-width="1.35" stroke-dasharray="5 3"/>
+    <text x="829.0" y="1035.0" text-anchor="middle" font-size="13.5" font-weight="700" fill="#1E293B"><tspan font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace'>dot (Graphviz)</tspan></text>
+    <text x="829.0" y="1050.5" text-anchor="middle" font-size="11.5" font-weight="400" fill="#475569"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>--level op (default) | arch</tspan></text>
+    <text x="829.0" y="1066.0" text-anchor="middle" font-size="11.5" font-weight="400" fill="#475569"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>--layer N · --op-range</tspan></text>
+    <rect id="box-out_arch" x="981.5" y="1015.0" width="281.0" height="62.0" rx="8" fill="#FFFFFF" stroke="#334155" stroke-width="1.85" filter="url(#card-shadow)"/>
+    <rect x="981.5" y="1015.0" width="281.0" height="3.5" fill="#475569" clip-path="url(#clip-out_arch)"/>
+    <text x="1122.0" y="1036.0" text-anchor="middle" font-size="13.5" font-weight="700" fill="#0F172A"><tspan font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace'>arch</tspan></text>
+    <text x="1122.0" y="1051.5" text-anchor="middle" font-size="11.5" font-weight="400" fill="#334155"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>text · --json · --html</tspan></text>
+    <text x="1122.0" y="1067.0" text-anchor="middle" font-size="11.5" font-weight="400" fill="#334155"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>--model-explorer-json</tspan></text>
+    <rect id="box-out_diff" x="1296.2" y="1015.0" width="215.9" height="62.0" rx="8" fill="#F8FAFC" stroke="#64748B" stroke-width="1.35" stroke-dasharray="5 3"/>
+    <text x="1404.2" y="1035.0" text-anchor="middle" font-size="13.5" font-weight="700" fill="#1E293B"><tspan font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace'>diff A B</tspan></text>
+    <text x="1404.2" y="1050.5" text-anchor="middle" font-size="11.5" font-weight="400" fill="#475569"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>src/diff.rs · A vs B</tspan></text>
+    <text x="1404.2" y="1066.0" text-anchor="middle" font-size="11.5" font-weight="400" fill="#475569"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>--json · --fail-on-change</tspan></text>
   </g>
   <g id="edges">
-    <path d="M 336.0 178.0 L 336.0 361.0 Q 336.0 368.0 343.0 368.0 L 601.0 368.0 Q 608.0 368.0 608.0 375.0 L 608.0 401.0 Q 608.0 408.0 615.0 408.0 L 654.0 408.0" fill="none" stroke="#64748B" stroke-width="1.65" stroke-dasharray="6 4" stroke-linejoin="round" marker-end="url(#arrow-dash)"/>
-    <path d="M 1078.0 712.0 L 1142.2 712.0" fill="none" stroke="#64748B" stroke-width="1.65" stroke-dasharray="6 4" stroke-linejoin="round" marker-end="url(#arrow-dash)"/>
-    <path d="M 1501.1 144.0 L 1513.0 144.0 Q 1520.0 144.0 1520.0 151.0 L 1520.0 705.0 Q 1520.0 712.0 1513.0 712.0 L 1503.1 712.0" fill="none" stroke="#64748B" stroke-width="1.65" stroke-dasharray="6 4" stroke-linejoin="round" marker-end="url(#arrow-dash)"/>
-    <path d="M 1320.0 741.0 L 1320.0 785.0 Q 1320.0 792.0 1327.0 792.0 L 1473.0 792.0 Q 1480.0 792.0 1480.0 799.0 L 1480.0 818.0" fill="none" stroke="#64748B" stroke-width="1.65" stroke-dasharray="6 4" stroke-linejoin="round" marker-end="url(#arrow-dash)"/>
-    <path d="M 785.1 288.0 L 827.6 288.0" fill="none" stroke="#475569" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-sec)"/>
-    <path d="M 760.0 257.0 L 760.0 239.0 Q 760.0 232.0 767.0 232.0 L 1345.0 232.0 Q 1352.0 232.0 1352.0 239.0 L 1352.0 255.0" fill="none" stroke="#475569" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-sec)"/>
-    <path d="M 1166.8 288.0 L 1207.3 288.0" fill="none" stroke="#475569" stroke-width="1.7" stroke-linejoin="round" marker-start="url(#arrow-sec)" marker-end="url(#arrow-sec)"/>
-    <path d="M 1000.0 319.0 L 1000.0 361.0 Q 1000.0 368.0 1007.0 368.0 L 1321.0 368.0 Q 1328.0 368.0 1328.0 375.0 L 1328.0 396.0" fill="none" stroke="#475569" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-sec)"/>
-    <path d="M 656.0 448.0 L 558.7 448.0 Q 552.0 448.0 552.0 441.3 L 552.0 438.1 Q 552.0 432.0 545.9 432.0 L 537.4 432.0" fill="none" stroke="#475569" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-sec)"/>
-    <path d="M 1078.0 432.0 L 1153.1 432.0" fill="none" stroke="#475569" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-sec)"/>
-    <path d="M 656.0 568.0 L 537.4 568.0" fill="none" stroke="#475569" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-sec)"/>
-    <path d="M 1080.0 568.0 L 1153.1 568.0" fill="none" stroke="#475569" stroke-width="1.7" stroke-linejoin="round" marker-start="url(#arrow-sec)" marker-end="url(#arrow-sec)"/>
-    <path d="M 384.0 462.0 L 384.0 536.0" fill="none" stroke="#475569" stroke-width="1.7" stroke-linejoin="round" marker-start="url(#arrow-sec)" marker-end="url(#arrow-sec)"/>
-    <path d="M 1328.0 462.0 L 1328.0 536.0" fill="none" stroke="#475569" stroke-width="1.7" stroke-linejoin="round" marker-start="url(#arrow-sec)" marker-end="url(#arrow-sec)"/>
-    <path d="M 384.0 600.0 L 384.0 677.0" fill="none" stroke="#475569" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-sec)"/>
-    <path d="M 535.4 712.0 L 654.0 712.0" fill="none" stroke="#475569" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-sec)"/>
-    <path d="M 240.0 636.8 L 240.0 643.3 Q 240.0 648.0 235.3 648.0 L 215.0 648.0 Q 208.0 648.0 208.0 655.0 L 208.0 841.0 Q 208.0 848.0 215.0 848.0 L 230.8 848.0" fill="none" stroke="#475569" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-sec)"/>
-    <circle cx="632.0" cy="712.0" r="3.4" fill="#FFF1F2"/>
-    <path d="M 632.0 636.8 L 632.0 785.3 Q 632.0 792.0 638.7 792.0 L 641.3 792.0 Q 648.0 792.0 648.0 798.7 L 648.0 818.0" fill="none" stroke="#475569" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-sec)"/>
-    <path d="M 680.0 741.0 L 680.0 785.0 Q 680.0 792.0 687.0 792.0 L 945.0 792.0 Q 952.0 792.0 952.0 799.0 L 952.0 818.0" fill="none" stroke="#475569" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-sec)"/>
-    <path class="flow-pulse" d="M 680.0 178.0 L 680.0 225.0 Q 680.0 232.0 673.0 232.0 L 479.0 232.0 Q 472.0 232.0 472.0 239.0 L 472.0 255.0" fill="none" stroke="#FB923C" stroke-width="5.2" stroke-dasharray="5 37" stroke-linecap="round" stroke-opacity="0.32"/>
-    <path d="M 680.0 178.0 L 680.0 225.0 Q 680.0 232.0 673.0 232.0 L 479.0 232.0 Q 472.0 232.0 472.0 239.0 L 472.0 255.0" fill="none" stroke="#EA580C" stroke-width="2.8" stroke-linejoin="round" filter="url(#main-glow)" marker-end="url(#arrow-main)"/>
-    <circle cx="680.0" cy="178.0" r="3.4" fill="#EA580C" stroke="#F0F7FF" stroke-width="1.4"/>
-    <path class="flow-pulse" d="M 616.0 319.0 L 616.0 361.0 Q 616.0 368.0 623.0 368.0 L 857.0 368.0 Q 864.0 368.0 864.0 375.0 L 864.0 396.0" fill="none" stroke="#FB923C" stroke-width="5.2" stroke-dasharray="5 37" stroke-linecap="round" stroke-opacity="0.32"/>
-    <path d="M 616.0 319.0 L 616.0 361.0 Q 616.0 368.0 623.0 368.0 L 857.0 368.0 Q 864.0 368.0 864.0 375.0 L 864.0 396.0" fill="none" stroke="#EA580C" stroke-width="2.8" stroke-linejoin="round" filter="url(#main-glow)" marker-end="url(#arrow-main)"/>
-    <circle cx="616.0" cy="319.0" r="3.4" fill="#EA580C" stroke="#ECFDF5" stroke-width="1.4"/>
-    <path class="flow-pulse" d="M 864.0 460.0 L 864.0 536.0" fill="none" stroke="#FB923C" stroke-width="5.2" stroke-dasharray="5 37" stroke-linecap="round" stroke-opacity="0.32"/>
-    <path d="M 864.0 460.0 L 864.0 536.0" fill="none" stroke="#EA580C" stroke-width="2.8" stroke-linejoin="round" filter="url(#main-glow)" marker-end="url(#arrow-main)"/>
-    <circle cx="864.0" cy="460.0" r="3.4" fill="#EA580C" stroke="#F5F3FF" stroke-width="1.4"/>
-    <path class="flow-pulse" d="M 864.0 600.0 L 864.0 677.0" fill="none" stroke="#FB923C" stroke-width="5.2" stroke-dasharray="5 37" stroke-linecap="round" stroke-opacity="0.32"/>
-    <path d="M 864.0 600.0 L 864.0 677.0" fill="none" stroke="#EA580C" stroke-width="2.8" stroke-linejoin="round" filter="url(#main-glow)" marker-end="url(#arrow-main)"/>
-    <circle cx="864.0" cy="600.0" r="3.4" fill="#EA580C" stroke="#FFFBEB" stroke-width="1.4"/>
-    <path class="flow-pulse" d="M 1056.0 741.0 L 1056.0 785.0 Q 1056.0 792.0 1063.0 792.0 L 1161.0 792.0 Q 1168.0 792.0 1168.0 799.0 L 1168.0 818.0" fill="none" stroke="#FB923C" stroke-width="5.2" stroke-dasharray="5 37" stroke-linecap="round" stroke-opacity="0.32"/>
-    <path d="M 1056.0 741.0 L 1056.0 785.0 Q 1056.0 792.0 1063.0 792.0 L 1161.0 792.0 Q 1168.0 792.0 1168.0 799.0 L 1168.0 818.0" fill="none" stroke="#EA580C" stroke-width="2.8" stroke-linejoin="round" filter="url(#main-glow)" marker-end="url(#arrow-main)"/>
-    <circle cx="1056.0" cy="741.0" r="3.4" fill="#EA580C" stroke="#FFF1F2" stroke-width="1.4"/>
+    <path d="M 376.0 173.0 L 376.0 251.0" fill="none" stroke="#64748B" stroke-width="1.65" stroke-dasharray="6 4" stroke-linejoin="round" marker-end="url(#arrow-dash)"/>
+    <path d="M 482.4 512.0 L 476.4 512.0 Q 472.0 512.0 472.0 516.4 L 472.0 793.0 Q 472.0 800.0 479.0 800.0 L 1073.0 800.0 Q 1080.0 800.0 1080.0 807.0 L 1080.0 844.0" fill="none" stroke="#64748B" stroke-width="1.65" stroke-dasharray="6 4" stroke-linejoin="round" marker-end="url(#arrow-dash)"/>
+    <path d="M 1100.7 880.0 L 1225.8 880.0" fill="none" stroke="#64748B" stroke-width="1.65" stroke-dasharray="6 4" stroke-linejoin="round" marker-end="url(#arrow-dash)"/>
+    <path d="M 1511.9 144.0 L 1553.0 144.0 Q 1560.0 144.0 1560.0 151.0 L 1560.0 873.0 Q 1560.0 880.0 1553.0 880.0 L 1526.0 880.0" fill="none" stroke="#64748B" stroke-width="1.65" stroke-dasharray="6 4" stroke-linejoin="round" marker-end="url(#arrow-dash)"/>
+    <path d="M 1376.0 908.0 L 1376.0 953.0 Q 1376.0 960.0 1369.0 960.0 L 1247.0 960.0 Q 1240.0 960.0 1240.0 967.0 L 1240.0 1013.0" fill="none" stroke="#64748B" stroke-width="1.65" stroke-dasharray="6 4" stroke-linejoin="round" marker-end="url(#arrow-dash)"/>
+    <path d="M 937.0 288.0 L 990.3 288.0" fill="none" stroke="#475569" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-sec)"/>
+    <path d="M 912.0 253.0 L 912.0 231.0 Q 912.0 224.0 919.0 224.0 L 1393.0 224.0 Q 1400.0 224.0 1400.0 231.0 L 1400.0 251.0" fill="none" stroke="#475569" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-sec)"/>
+    <path d="M 1232.6 288.0 L 1267.2 288.0" fill="none" stroke="#475569" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-sec)"/>
+    <path d="M 1016.0 315.0 L 1016.0 329.0 Q 1016.0 336.0 1009.0 336.0 L 511.0 336.0 Q 504.0 336.0 504.0 329.0 L 504.0 317.0" fill="none" stroke="#475569" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-sec)"/>
+    <circle cx="800.0" cy="336.0" r="3.4" fill="#ECFDF5"/>
+    <path d="M 800.0 315.0 L 800.0 345.0 Q 800.0 352.0 793.0 352.0 L 455.0 352.0 Q 448.0 352.0 448.0 359.0 L 448.0 376.0" fill="none" stroke="#475569" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-sec)"/>
+    <path d="M 1208.0 315.0 L 1208.0 345.0 Q 1208.0 352.0 1201.0 352.0 L 895.0 352.0 Q 888.0 352.0 888.0 359.0 L 888.0 376.0" fill="none" stroke="#475569" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-sec)"/>
+    <path d="M 1400.0 315.0 L 1400.0 345.0 Q 1400.0 352.0 1393.0 352.0 L 1335.0 352.0 Q 1328.0 352.0 1328.0 359.0 L 1328.0 376.0" fill="none" stroke="#475569" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-sec)"/>
+    <path d="M 428.1 392.0 L 343.0 392.0 Q 336.0 392.0 336.0 399.0 L 336.0 1013.0" fill="none" stroke="#475569" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-sec)"/>
+    <path d="M 428.1 416.0 L 421.1 416.0 Q 416.0 416.0 416.0 421.1 L 416.0 985.0 Q 416.0 992.0 423.0 992.0 L 561.0 992.0 Q 568.0 992.0 568.0 999.0 L 568.0 1013.0" fill="none" stroke="#475569" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-sec)"/>
+    <circle cx="472.0" cy="528.0" r="3.4" fill="#F5F3FF"/>
+    <path d="M 482.4 528.0 L 439.0 528.0 Q 432.0 528.0 432.0 535.0 L 432.0 969.0 Q 432.0 976.0 439.0 976.0 L 729.0 976.0 Q 736.0 976.0 736.0 983.0 L 736.0 1013.0" fill="none" stroke="#475569" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-sec)"/>
+    <path d="M 678.5 880.0 L 730.0 880.0" fill="none" stroke="#475569" stroke-width="1.7" stroke-linejoin="round" marker-start="url(#arrow-sec)" marker-end="url(#arrow-sec)"/>
+    <path d="M 752.0 908.0 L 752.0 985.0 Q 752.0 992.0 759.0 992.0 L 908.6 992.0 Q 912.0 992.0 912.0 995.4 L 912.0 996.6 Q 912.0 1000.0 915.4 1000.0 L 922.5 1000.0 Q 928.0 1000.0 928.0 1005.5 L 928.0 1013.0" fill="none" stroke="#475569" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-sec)"/>
+    <circle cx="1120.0" cy="880.0" r="3.4" fill="#FFF1F2"/>
+    <path d="M 1295.0 512.0 L 1305.0 512.0 Q 1312.0 512.0 1312.0 519.0 L 1312.0 793.0 Q 1312.0 800.0 1305.0 800.0 L 1127.0 800.0 Q 1120.0 800.0 1120.0 807.0 L 1120.0 953.0 Q 1120.0 960.0 1113.0 960.0 L 1007.0 960.0 Q 1000.0 960.0 1000.0 967.0 L 1000.0 1013.0" fill="none" stroke="#475569" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-sec)"/>
+    <circle cx="1080.0" cy="960.0" r="3.4" fill="#FFF1F2"/>
+    <circle cx="1240.0" cy="976.0" r="3.4" fill="#F1F5F9"/>
+    <path d="M 1080.0 908.0 L 1080.0 969.0 Q 1080.0 976.0 1087.0 976.0 L 1481.0 976.0 Q 1488.0 976.0 1488.0 983.0 L 1488.0 1013.0" fill="none" stroke="#475569" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-sec)"/>
+    <circle cx="1544.0" cy="880.0" r="3.4" fill="#FFF1F2"/>
+    <circle cx="1488.0" cy="992.0" r="3.4" fill="#F1F5F9"/>
+    <path d="M 1349.2 416.0 L 1537.0 416.0 Q 1544.0 416.0 1544.0 423.0 L 1544.0 985.0 Q 1544.0 992.0 1537.0 992.0 L 1327.0 992.0 Q 1320.0 992.0 1320.0 999.0 L 1320.0 1013.0" fill="none" stroke="#475569" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-sec)"/>
+    <path class="flow-pulse" d="M 848.0 173.0 L 848.0 217.0 Q 848.0 224.0 841.0 224.0 L 687.0 224.0 Q 680.0 224.0 680.0 231.0 L 680.0 251.0" fill="none" stroke="#FB923C" stroke-width="5.2" stroke-dasharray="5 37" stroke-linecap="round" stroke-opacity="0.32"/>
+    <path d="M 848.0 173.0 L 848.0 217.0 Q 848.0 224.0 841.0 224.0 L 687.0 224.0 Q 680.0 224.0 680.0 231.0 L 680.0 251.0" fill="none" stroke="#EA580C" stroke-width="2.8" stroke-linejoin="round" filter="url(#main-glow)" marker-end="url(#arrow-main)"/>
+    <circle cx="848.0" cy="173.0" r="3.4" fill="#EA580C" stroke="#F0F7FF" stroke-width="1.4"/>
+    <path class="flow-pulse" d="M 656.0 288.0 L 526.6 288.0" fill="none" stroke="#FB923C" stroke-width="5.2" stroke-dasharray="5 37" stroke-linecap="round" stroke-opacity="0.32"/>
+    <path d="M 656.0 288.0 L 526.6 288.0" fill="none" stroke="#EA580C" stroke-width="2.8" stroke-linejoin="round" filter="url(#main-glow)" marker-end="url(#arrow-main)"/>
+    <circle cx="656.0" cy="288.0" r="3.4" fill="#EA580C" stroke="#ECFDF5" stroke-width="1.4"/>
+    <circle cx="336.0" cy="504.0" r="4.4" fill="#F5F3FF"/>
+    <circle cx="416.0" cy="504.0" r="4.4" fill="#F5F3FF"/>
+    <path class="flow-pulse" d="M 240.0 315.0 L 240.0 497.0 Q 240.0 504.0 247.0 504.0 L 480.4 504.0" fill="none" stroke="#FB923C" stroke-width="5.2" stroke-dasharray="5 37" stroke-linecap="round" stroke-opacity="0.32"/>
+    <path d="M 240.0 315.0 L 240.0 497.0 Q 240.0 504.0 247.0 504.0 L 480.4 504.0" fill="none" stroke="#EA580C" stroke-width="2.8" stroke-linejoin="round" filter="url(#main-glow)" marker-end="url(#arrow-main)"/>
+    <circle cx="240.0" cy="315.0" r="3.4" fill="#EA580C" stroke="#ECFDF5" stroke-width="1.4"/>
+    <circle cx="240.0" cy="409.5" r="5.5" fill="#F5F3FF" fill-opacity="0.85"/>
+    <path d="M -3.2 -3.8 L 2.6 0 L -3.2 3.8" fill="none" stroke="#EA580C" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" transform="translate(240.0,409.5) rotate(90.0)"/>
+    <circle cx="361.2" cy="504.0" r="5.5" fill="#F5F3FF" fill-opacity="0.85"/>
+    <path d="M -3.2 -3.8 L 2.6 0 L -3.2 3.8" fill="none" stroke="#EA580C" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" transform="translate(361.2,504.0) rotate(0.0)"/>
+    <circle cx="1368.0" cy="416.0" r="4.4" fill="#F5F3FF"/>
+    <circle cx="1080.0" cy="816.0" r="4.4" fill="#FFF1F2"/>
+    <circle cx="1120.0" cy="816.0" r="4.4" fill="#FFF1F2"/>
+    <path class="flow-pulse" d="M 1349.2 392.0 L 1361.0 392.0 Q 1368.0 392.0 1368.0 399.0 L 1368.0 809.0 Q 1368.0 816.0 1361.0 816.0 L 759.0 816.0 Q 752.0 816.0 752.0 823.0 L 752.0 844.0" fill="none" stroke="#FB923C" stroke-width="5.2" stroke-dasharray="5 37" stroke-linecap="round" stroke-opacity="0.32"/>
+    <path d="M 1349.2 392.0 L 1361.0 392.0 Q 1368.0 392.0 1368.0 399.0 L 1368.0 809.0 Q 1368.0 816.0 1361.0 816.0 L 759.0 816.0 Q 752.0 816.0 752.0 823.0 L 752.0 844.0" fill="none" stroke="#EA580C" stroke-width="2.8" stroke-linejoin="round" filter="url(#main-glow)" marker-end="url(#arrow-main)"/>
+    <circle cx="1349.2" cy="392.0" r="3.4" fill="#EA580C" stroke="#F5F3FF" stroke-width="1.4"/>
+    <circle cx="1368.0" cy="604.0" r="5.5" fill="#F5F3FF" fill-opacity="0.85"/>
+    <path d="M -3.2 -3.8 L 2.6 0 L -3.2 3.8" fill="none" stroke="#EA580C" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" transform="translate(1368.0,604.0) rotate(90.0)"/>
+    <circle cx="1060.0" cy="816.0" r="5.5" fill="#FFF1F2" fill-opacity="0.85"/>
+    <path d="M -3.2 -3.8 L 2.6 0 L -3.2 3.8" fill="none" stroke="#EA580C" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" transform="translate(1060.0,816.0) rotate(180.0)"/>
+    <circle cx="1000.0" cy="992.0" r="4.4" fill="#F1F5F9"/>
+    <path class="flow-pulse" d="M 920.0 908.0 L 920.0 985.0 Q 920.0 992.0 927.0 992.0 L 1113.0 992.0 Q 1120.0 992.0 1120.0 999.0 L 1120.0 1013.0" fill="none" stroke="#FB923C" stroke-width="5.2" stroke-dasharray="5 37" stroke-linecap="round" stroke-opacity="0.32"/>
+    <path d="M 920.0 908.0 L 920.0 985.0 Q 920.0 992.0 927.0 992.0 L 1113.0 992.0 Q 1120.0 992.0 1120.0 999.0 L 1120.0 1013.0" fill="none" stroke="#EA580C" stroke-width="2.8" stroke-linejoin="round" filter="url(#main-glow)" marker-end="url(#arrow-main)"/>
+    <circle cx="920.0" cy="908.0" r="3.4" fill="#EA580C" stroke="#FFF1F2" stroke-width="1.4"/>
   </g>
   <g id="labels">
-    <rect x="355.9" y="358.8" width="90.7" height="18.5" rx="5" fill="#F8FAFC" fill-opacity="0.97" stroke="#64748B" stroke-width="1.0" stroke-dasharray="3.5 2.5"/>
-    <text x="401.2" y="372.1" text-anchor="middle" font-size="11.2" font-weight="500" fill="#334155"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>TFL3 direct</tspan></text>
-    <line x1="1111.1" y1="675.3" x2="1111.1" y2="712.0" stroke="#64748B" stroke-width="1.0" stroke-dasharray="2 2" stroke-opacity="0.8"/>
-    <circle cx="1111.1" cy="712.0" r="1.8" fill="#64748B"/>
-    <rect x="1047.1" y="656.8" width="127.9" height="18.5" rx="5" fill="#F8FAFC" fill-opacity="0.97" stroke="#64748B" stroke-width="1.0" stroke-dasharray="3.5 2.5"/>
-    <text x="1111.0" y="670.0" text-anchor="middle" font-size="11.2" font-weight="500" fill="#334155"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>reconcile_config</tspan></text>
-    <line x1="1511.0" y1="357.7" x2="1520.0" y2="348.5" stroke="#64748B" stroke-width="1.0" stroke-dasharray="2 2" stroke-opacity="0.8"/>
-    <circle cx="1520.0" cy="348.5" r="1.8" fill="#64748B"/>
-    <rect x="1401.6" y="339.2" width="113.4" height="18.5" rx="5" fill="#F8FAFC" fill-opacity="0.97" stroke="#64748B" stroke-width="1.0" stroke-dasharray="3.5 2.5"/>
-    <text x="1458.3" y="352.4" text-anchor="middle" font-size="11.2" font-weight="500" fill="#334155"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>load_hf_config</tspan></text>
-    <rect x="1321.4" y="782.8" width="112.4" height="18.5" rx="5" fill="#F8FAFC" fill-opacity="0.97" stroke="#64748B" stroke-width="1.0" stroke-dasharray="3.5 2.5"/>
-    <text x="1377.6" y="796.0" text-anchor="middle" font-size="11.2" font-weight="500" fill="#334155"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>tri-state diff</tspan></text>
-    <line x1="807.3" y1="324.8" x2="807.3" y2="288.0" stroke="#94A3B8" stroke-width="1.0" stroke-dasharray="2 2" stroke-opacity="0.8"/>
-    <circle cx="807.3" cy="288.0" r="1.8" fill="#94A3B8"/>
-    <rect x="751.1" y="324.8" width="112.4" height="18.5" rx="5" fill="#FFFFFF" fill-opacity="0.97" stroke="#94A3B8" stroke-width="0.95"/>
-    <text x="807.3" y="338.1" text-anchor="middle" font-size="11.2" font-weight="500" fill="#334155"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>proto sections</tspan></text>
-    <rect x="989.0" y="222.8" width="134.1" height="18.5" rx="5" fill="#FFFFFF" fill-opacity="0.97" stroke="#94A3B8" stroke-width="0.95"/>
-    <text x="1056.0" y="236.1" text-anchor="middle" font-size="11.2" font-weight="500" fill="#334155"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>tokenizer section</tspan></text>
-    <line x1="1187.0" y1="324.8" x2="1187.0" y2="288.0" stroke="#94A3B8" stroke-width="1.0" stroke-dasharray="2 2" stroke-opacity="0.8"/>
-    <circle cx="1187.0" cy="288.0" r="1.8" fill="#94A3B8"/>
-    <rect x="1141.7" y="324.8" width="90.7" height="18.5" rx="5" fill="#FFFFFF" fill-opacity="0.97" stroke="#94A3B8" stroke-width="0.95"/>
-    <text x="1187.0" y="338.1" text-anchor="middle" font-size="11.2" font-weight="500" fill="#334155"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>resolve IDs</tspan></text>
-    <rect x="1110.9" y="358.8" width="106.2" height="18.5" rx="5" fill="#FFFFFF" fill-opacity="0.97" stroke="#94A3B8" stroke-width="0.95"/>
-    <text x="1164.0" y="372.1" text-anchor="middle" font-size="11.2" font-weight="500" fill="#334155"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>state_buffers</tspan></text>
-    <rect x="546.4" y="438.8" width="105.2" height="18.5" rx="5" fill="#FFFFFF" fill-opacity="0.97" stroke="#94A3B8" stroke-width="0.95"/>
-    <text x="599.0" y="452.1" text-anchor="middle" font-size="11.2" font-weight="500" fill="#334155"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>buffer groups</tspan></text>
-    <line x1="1116.5" y1="468.8" x2="1116.5" y2="432.0" stroke="#94A3B8" stroke-width="1.0" stroke-dasharray="2 2" stroke-opacity="0.8"/>
-    <circle cx="1116.5" cy="432.0" r="1.8" fill="#94A3B8"/>
-    <rect x="1063.5" y="468.8" width="106.2" height="18.5" rx="5" fill="#FFFFFF" fill-opacity="0.97" stroke="#94A3B8" stroke-width="0.95"/>
-    <text x="1116.6" y="482.1" text-anchor="middle" font-size="11.2" font-weight="500" fill="#334155"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>SignatureDefs</tspan></text>
-    <line x1="595.7" y1="531.3" x2="595.7" y2="568.0" stroke="#94A3B8" stroke-width="1.0" stroke-dasharray="2 2" stroke-opacity="0.8"/>
-    <circle cx="595.7" cy="568.0" r="1.8" fill="#94A3B8"/>
-    <rect x="536.4" y="512.8" width="118.6" height="18.5" rx="5" fill="#FFFFFF" fill-opacity="0.97" stroke="#94A3B8" stroke-width="0.95"/>
-    <text x="595.7" y="526.0" text-anchor="middle" font-size="11.2" font-weight="500" fill="#334155"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>tensors &amp; edges</tspan></text>
-    <line x1="1116.5" y1="531.3" x2="1116.5" y2="568.0" stroke="#94A3B8" stroke-width="1.0" stroke-dasharray="2 2" stroke-opacity="0.8"/>
-    <circle cx="1116.5" cy="568.0" r="1.8" fill="#94A3B8"/>
-    <rect x="1065.0" y="512.8" width="103.1" height="18.5" rx="5" fill="#FFFFFF" fill-opacity="0.97" stroke="#94A3B8" stroke-width="0.95"/>
-    <text x="1116.5" y="526.0" text-anchor="middle" font-size="11.2" font-weight="500" fill="#334155"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>CUSTOM / COMP</tspan></text>
-    <line x1="393.0" y1="489.8" x2="384.0" y2="499.0" stroke="#94A3B8" stroke-width="1.0" stroke-dasharray="2 2" stroke-opacity="0.8"/>
-    <circle cx="384.0" cy="499.0" r="1.8" fill="#94A3B8"/>
-    <rect x="389.0" y="489.8" width="118.6" height="18.5" rx="5" fill="#FFFFFF" fill-opacity="0.97" stroke="#94A3B8" stroke-width="0.95"/>
-    <text x="448.3" y="503.1" text-anchor="middle" font-size="11.2" font-weight="500" fill="#334155"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>storage &amp; dedup</tspan></text>
-    <line x1="1337.0" y1="489.8" x2="1328.0" y2="499.0" stroke="#94A3B8" stroke-width="1.0" stroke-dasharray="2 2" stroke-opacity="0.8"/>
-    <circle cx="1328.0" cy="499.0" r="1.8" fill="#94A3B8"/>
-    <rect x="1333.0" y="489.8" width="139.3" height="18.5" rx="5" fill="#FFFFFF" fill-opacity="0.97" stroke="#94A3B8" stroke-width="0.95"/>
-    <text x="1402.7" y="503.1" text-anchor="middle" font-size="11.2" font-weight="500" fill="#334155"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>call &amp; state links</tspan></text>
-    <line x1="393.0" y1="648.7" x2="384.0" y2="639.5" stroke="#94A3B8" stroke-width="1.0" stroke-dasharray="2 2" stroke-opacity="0.8"/>
-    <circle cx="384.0" cy="639.5" r="1.8" fill="#94A3B8"/>
-    <rect x="389.0" y="630.2" width="111.4" height="18.5" rx="5" fill="#FFFFFF" fill-opacity="0.97" stroke="#94A3B8" stroke-width="0.95"/>
-    <text x="444.7" y="643.5" text-anchor="middle" font-size="11.2" font-weight="500" fill="#334155"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>quant &amp; scales</tspan></text>
-    <line x1="578.8" y1="675.3" x2="578.8" y2="712.0" stroke="#94A3B8" stroke-width="1.0" stroke-dasharray="2 2" stroke-opacity="0.8"/>
-    <circle cx="578.8" cy="712.0" r="1.8" fill="#94A3B8"/>
-    <rect x="529.4" y="656.8" width="98.9" height="18.5" rx="5" fill="#FFFFFF" fill-opacity="0.97" stroke="#94A3B8" stroke-width="0.95"/>
-    <text x="578.9" y="670.0" text-anchor="middle" font-size="11.2" font-weight="500" fill="#334155"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>QuantSummary</tspan></text>
-    <line x1="217.0" y1="766.8" x2="208.0" y2="776.0" stroke="#94A3B8" stroke-width="1.0" stroke-dasharray="2 2" stroke-opacity="0.8"/>
-    <circle cx="208.0" cy="776.0" r="1.8" fill="#94A3B8"/>
-    <rect x="213.0" y="766.8" width="98.9" height="18.5" rx="5" fill="#FFFFFF" fill-opacity="0.97" stroke="#94A3B8" stroke-width="0.95"/>
-    <text x="262.4" y="780.0" text-anchor="middle" font-size="11.2" font-weight="500" fill="#334155"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>ContainerDag</tspan></text>
-    <line x1="623.0" y1="764.0" x2="632.0" y2="754.8" stroke="#94A3B8" stroke-width="1.0" stroke-dasharray="2 2" stroke-opacity="0.8"/>
-    <circle cx="632.0" cy="754.8" r="1.8" fill="#94A3B8"/>
-    <rect x="529.1" y="745.5" width="97.9" height="18.5" rx="5" fill="#FFFFFF" fill-opacity="0.97" stroke="#94A3B8" stroke-width="0.95"/>
-    <text x="578.1" y="758.8" text-anchor="middle" font-size="11.2" font-weight="500" fill="#334155"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>3-layer JSON</tspan></text>
-    <rect x="739.6" y="782.8" width="152.8" height="18.5" rx="5" fill="#FFFFFF" fill-opacity="0.97" stroke="#94A3B8" stroke-width="0.95"/>
-    <text x="816.0" y="796.0" text-anchor="middle" font-size="11.2" font-weight="500" fill="#334155"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>--level arch / layer</tspan></text>
-    <rect x="552.6" y="222.8" width="105.0" height="18.5" rx="5" fill="#FFF7ED" fill-opacity="0.97" stroke="#EA580C" stroke-width="1.25"/>
-    <circle cx="566.2" cy="232.1" r="6.5" fill="#EA580C"/>
-    <text x="566.2" y="235.4" text-anchor="middle" font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace' font-size="9.4" font-weight="800" fill="#FFFFFF">1</text>
-    <text x="578.2" y="236.1" font-size="11.2" font-weight="700" fill="#9A3412"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>mmap slice</tspan></text>
-    <rect x="657.4" y="358.8" width="165.3" height="18.5" rx="5" fill="#FFF7ED" fill-opacity="0.97" stroke="#EA580C" stroke-width="1.25"/>
-    <circle cx="671.8" cy="368.1" r="6.5" fill="#EA580C"/>
-    <text x="671.8" y="371.4" text-anchor="middle" font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace' font-size="9.4" font-weight="800" fill="#FFFFFF">2</text>
-    <text x="683.8" y="372.1" font-size="11.2" font-weight="700" fill="#9A3412"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>TFLiteModel slices</tspan></text>
-    <line x1="873.0" y1="489.8" x2="864.0" y2="499.0" stroke="#EA580C" stroke-width="1.0" stroke-dasharray="2 2" stroke-opacity="0.8"/>
-    <circle cx="864.0" cy="499.0" r="1.8" fill="#EA580C"/>
-    <rect x="869.0" y="489.8" width="142.7" height="18.5" rx="5" fill="#FFF7ED" fill-opacity="0.97" stroke="#EA580C" stroke-width="1.25"/>
-    <circle cx="883.1" cy="499.1" r="6.5" fill="#EA580C"/>
-    <text x="883.1" y="502.4" text-anchor="middle" font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace' font-size="9.4" font-weight="800" fill="#FFFFFF">3</text>
-    <text x="895.1" y="503.1" font-size="11.2" font-weight="700" fill="#9A3412"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>SubgraphDag ops</tspan></text>
-    <line x1="873.0" y1="648.7" x2="864.0" y2="639.5" stroke="#EA580C" stroke-width="1.0" stroke-dasharray="2 2" stroke-opacity="0.8"/>
-    <circle cx="864.0" cy="639.5" r="1.8" fill="#EA580C"/>
-    <rect x="869.0" y="630.2" width="142.7" height="18.5" rx="5" fill="#FFF7ED" fill-opacity="0.97" stroke="#EA580C" stroke-width="1.25"/>
-    <circle cx="883.1" cy="639.5" r="6.5" fill="#EA580C"/>
-    <text x="883.1" y="642.8" text-anchor="middle" font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace' font-size="9.4" font-weight="800" fill="#FFFFFF">4</text>
-    <text x="895.1" y="643.5" font-size="11.2" font-weight="700" fill="#9A3412"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>ContainerDag IR</tspan></text>
-    <rect x="1043.3" y="782.8" width="106.1" height="18.5" rx="5" fill="#FFF7ED" fill-opacity="0.97" stroke="#EA580C" stroke-width="1.25"/>
-    <circle cx="1056.9" cy="792.0" r="6.5" fill="#EA580C"/>
-    <text x="1056.9" y="795.3" text-anchor="middle" font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace' font-size="9.4" font-weight="800" fill="#FFFFFF">5</text>
-    <text x="1068.9" y="796.0" font-size="11.2" font-weight="700" fill="#9A3412"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>ArchReport</tspan></text>
+    <line x1="385.0" y1="203.8" x2="376.0" y2="213.0" stroke="#64748B" stroke-width="1.0" stroke-dasharray="2 2" stroke-opacity="0.8"/>
+    <circle cx="376.0" cy="213.0" r="1.8" fill="#64748B"/>
+    <rect x="381.0" y="203.8" width="90.7" height="18.5" rx="5" fill="#F8FAFC" fill-opacity="0.97" stroke="#64748B" stroke-width="1.0" stroke-dasharray="3.5 2.5"/>
+    <text x="426.4" y="217.1" text-anchor="middle" font-size="11.2" font-weight="500" fill="#334155"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>TFL3 direct</tspan></text>
+    <rect x="543.6" y="790.8" width="148.6" height="18.5" rx="5" fill="#F8FAFC" fill-opacity="0.97" stroke="#64748B" stroke-width="1.0" stroke-dasharray="3.5 2.5"/>
+    <text x="617.9" y="804.0" text-anchor="middle" font-size="11.2" font-weight="500" fill="#334155"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>standalone ModelDag</tspan></text>
+    <line x1="1197.3" y1="916.8" x2="1197.3" y2="880.0" stroke="#64748B" stroke-width="1.0" stroke-dasharray="2 2" stroke-opacity="0.8"/>
+    <circle cx="1197.3" cy="880.0" r="1.8" fill="#64748B"/>
+    <rect x="1133.3" y="916.8" width="127.9" height="18.5" rx="5" fill="#F8FAFC" fill-opacity="0.97" stroke="#64748B" stroke-width="1.0" stroke-dasharray="3.5 2.5"/>
+    <text x="1197.2" y="930.0" text-anchor="middle" font-size="11.2" font-weight="500" fill="#334155"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>reconcile_config</tspan></text>
+    <line x1="1551.0" y1="406.2" x2="1560.0" y2="409.0" stroke="#64748B" stroke-width="1.0" stroke-dasharray="2 2" stroke-opacity="0.8"/>
+    <circle cx="1560.0" cy="409.0" r="1.8" fill="#64748B"/>
+    <rect x="1441.6" y="387.7" width="113.4" height="18.5" rx="5" fill="#F8FAFC" fill-opacity="0.97" stroke="#64748B" stroke-width="1.0" stroke-dasharray="3.5 2.5"/>
+    <text x="1498.3" y="400.9" text-anchor="middle" font-size="11.2" font-weight="500" fill="#334155"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>load_hf_config</tspan></text>
+    <rect x="1252.3" y="950.8" width="111.4" height="18.5" rx="5" fill="#F8FAFC" fill-opacity="0.97" stroke="#64748B" stroke-width="1.0" stroke-dasharray="3.5 2.5"/>
+    <text x="1308.0" y="964.0" text-anchor="middle" font-size="11.2" font-weight="500" fill="#334155"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>HF config diff</tspan></text>
+    <rect x="940.5" y="278.8" width="48.2" height="18.5" rx="5" fill="#FFFFFF" fill-opacity="0.97" stroke="#94A3B8" stroke-width="0.95"/>
+    <text x="964.6" y="292.1" text-anchor="middle" font-size="11.2" font-weight="500" fill="#334155"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>proto</tspan></text>
+    <rect x="1089.0" y="214.8" width="134.1" height="18.5" rx="5" fill="#FFFFFF" fill-opacity="0.97" stroke="#94A3B8" stroke-width="0.95"/>
+    <text x="1156.0" y="228.1" text-anchor="middle" font-size="11.2" font-weight="500" fill="#334155"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>tokenizer section</tspan></text>
+    <line x1="1256.0" y1="324.8" x2="1256.0" y2="288.0" stroke="#94A3B8" stroke-width="1.0" stroke-dasharray="2 2" stroke-opacity="0.8"/>
+    <circle cx="1256.0" cy="288.0" r="1.8" fill="#94A3B8"/>
+    <rect x="1210.7" y="324.8" width="90.7" height="18.5" rx="5" fill="#FFFFFF" fill-opacity="0.97" stroke="#94A3B8" stroke-width="0.95"/>
+    <text x="1256.0" y="338.1" text-anchor="middle" font-size="11.2" font-weight="500" fill="#334155"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>resolve IDs</tspan></text>
+    <rect x="635.2" y="326.8" width="106.2" height="18.5" rx="5" fill="#FFFFFF" fill-opacity="0.97" stroke="#94A3B8" stroke-width="0.95"/>
+    <text x="688.3" y="340.1" text-anchor="middle" font-size="11.2" font-weight="500" fill="#334155"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>state_buffers</tspan></text>
+    <rect x="450.9" y="342.8" width="163.1" height="18.5" rx="5" fill="#FFFFFF" fill-opacity="0.97" stroke="#94A3B8" stroke-width="0.95"/>
+    <text x="532.4" y="356.1" text-anchor="middle" font-size="11.2" font-weight="500" fill="#334155"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>assemble ContainerDag</tspan></text>
+    <rect x="986.1" y="342.8" width="123.8" height="18.5" rx="5" fill="#FFFFFF" fill-opacity="0.97" stroke="#94A3B8" stroke-width="0.95"/>
+    <text x="1048.0" y="356.1" text-anchor="middle" font-size="11.2" font-weight="500" fill="#334155"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>llm / exec proto</tspan></text>
+    <rect x="1335.5" y="342.8" width="77.2" height="18.5" rx="5" fill="#FFFFFF" fill-opacity="0.97" stroke="#94A3B8" stroke-width="0.95"/>
+    <text x="1374.1" y="356.1" text-anchor="middle" font-size="11.2" font-weight="500" fill="#334155"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>tokenizer</tspan></text>
+    <line x1="345.0" y1="625.5" x2="336.0" y2="616.3" stroke="#94A3B8" stroke-width="1.0" stroke-dasharray="2 2" stroke-opacity="0.8"/>
+    <circle cx="336.0" cy="616.3" r="1.8" fill="#94A3B8"/>
+    <rect x="341.0" y="607.0" width="62.7" height="18.5" rx="5" fill="#FFFFFF" fill-opacity="0.97" stroke="#94A3B8" stroke-width="0.95"/>
+    <text x="372.4" y="620.2" text-anchor="middle" font-size="11.2" font-weight="500" fill="#334155"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>summary</tspan></text>
+    <line x1="407.0" y1="775.4" x2="416.0" y2="784.6" stroke="#94A3B8" stroke-width="1.0" stroke-dasharray="2 2" stroke-opacity="0.8"/>
+    <circle cx="416.0" cy="784.6" r="1.8" fill="#94A3B8"/>
+    <rect x="342.1" y="775.4" width="68.9" height="18.5" rx="5" fill="#FFFFFF" fill-opacity="0.97" stroke="#94A3B8" stroke-width="0.95"/>
+    <text x="376.6" y="788.6" text-anchor="middle" font-size="11.2" font-weight="500" fill="#334155"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>DAG JSON</tspan></text>
+    <rect x="463.3" y="966.8" width="83.4" height="18.5" rx="5" fill="#FFFFFF" fill-opacity="0.97" stroke="#94A3B8" stroke-width="0.95"/>
+    <text x="505.0" y="980.0" text-anchor="middle" font-size="11.2" font-weight="500" fill="#334155"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>--level op</tspan></text>
+    <line x1="704.2" y1="843.3" x2="704.2" y2="880.0" stroke="#94A3B8" stroke-width="1.0" stroke-dasharray="2 2" stroke-opacity="0.8"/>
+    <circle cx="704.2" cy="880.0" r="1.8" fill="#94A3B8"/>
+    <rect x="659.5" y="824.8" width="89.6" height="18.5" rx="5" fill="#FFFFFF" fill-opacity="0.97" stroke="#94A3B8" stroke-width="0.95"/>
+    <text x="704.3" y="838.0" text-anchor="middle" font-size="11.2" font-weight="500" fill="#334155"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>quant &amp; mem</tspan></text>
+    <rect x="755.6" y="982.8" width="152.8" height="18.5" rx="5" fill="#FFFFFF" fill-opacity="0.97" stroke="#94A3B8" stroke-width="0.95"/>
+    <text x="832.0" y="996.0" text-anchor="middle" font-size="11.2" font-weight="500" fill="#334155"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>--level arch / layer</tspan></text>
+    <line x1="1303.0" y1="687.1" x2="1312.0" y2="696.3" stroke="#94A3B8" stroke-width="1.0" stroke-dasharray="2 2" stroke-opacity="0.8"/>
+    <circle cx="1312.0" cy="696.3" r="1.8" fill="#94A3B8"/>
+    <rect x="1132.5" y="687.1" width="174.5" height="18.5" rx="5" fill="#FFFFFF" fill-opacity="0.97" stroke="#94A3B8" stroke-width="0.95"/>
+    <text x="1219.8" y="700.4" text-anchor="middle" font-size="11.2" font-weight="500" fill="#334155"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>--html / Model Explorer</tspan></text>
+    <rect x="1133.1" y="953.8" width="89.6" height="18.5" rx="5" fill="#FFFFFF" fill-opacity="0.97" stroke="#94A3B8" stroke-width="0.95"/>
+    <text x="1177.9" y="967.0" text-anchor="middle" font-size="11.2" font-weight="500" fill="#334155"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>reports A/B</tspan></text>
+    <line x1="1535.0" y1="694.8" x2="1544.0" y2="704.0" stroke="#94A3B8" stroke-width="1.0" stroke-dasharray="2 2" stroke-opacity="0.8"/>
+    <circle cx="1544.0" cy="704.0" r="1.8" fill="#94A3B8"/>
+    <rect x="1471.1" y="694.8" width="67.9" height="18.5" rx="5" fill="#FFFFFF" fill-opacity="0.97" stroke="#94A3B8" stroke-width="0.95"/>
+    <text x="1505.0" y="708.0" text-anchor="middle" font-size="11.2" font-weight="500" fill="#334155"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>DAGs A/B</tspan></text>
+    <rect x="735.0" y="214.8" width="105.0" height="18.5" rx="5" fill="#FFF7ED" fill-opacity="0.97" stroke="#EA580C" stroke-width="1.25"/>
+    <circle cx="748.6" cy="224.1" r="6.5" fill="#EA580C"/>
+    <text x="748.6" y="227.4" text-anchor="middle" font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace' font-size="9.4" font-weight="800" fill="#FFFFFF">1</text>
+    <text x="760.6" y="228.1" font-size="11.2" font-weight="700" fill="#9A3412"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>mmap slice</tspan></text>
+    <rect x="533.4" y="278.8" width="113.7" height="18.5" rx="5" fill="#FFF7ED" fill-opacity="0.97" stroke="#EA580C" stroke-width="1.25"/>
+    <circle cx="547.1" cy="288.1" r="6.5" fill="#EA580C"/>
+    <text x="547.1" y="291.4" text-anchor="middle" font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace' font-size="9.4" font-weight="800" fill="#FFFFFF">2</text>
+    <text x="559.1" y="292.1" font-size="11.2" font-weight="700" fill="#9A3412"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>TFLiteModel</tspan></text>
+    <line x1="249.0" y1="369.6" x2="240.0" y2="360.4" stroke="#EA580C" stroke-width="1.0" stroke-dasharray="2 2" stroke-opacity="0.8"/>
+    <circle cx="240.0" cy="360.4" r="1.8" fill="#EA580C"/>
+    <rect x="245.0" y="351.1" width="135.2" height="18.5" rx="5" fill="#FFF7ED" fill-opacity="0.97" stroke="#EA580C" stroke-width="1.25"/>
+    <circle cx="259.0" cy="360.4" r="6.5" fill="#EA580C"/>
+    <text x="259.0" y="363.7" text-anchor="middle" font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace' font-size="9.4" font-weight="800" fill="#FFFFFF">3</text>
+    <text x="271.0" y="364.4" font-size="11.2" font-weight="700" fill="#9A3412"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>build ModelDag</tspan></text>
+    <rect x="1129.4" y="806.8" width="181.5" height="18.5" rx="5" fill="#FFF7ED" fill-opacity="0.97" stroke="#EA580C" stroke-width="1.25"/>
+    <circle cx="1144.0" cy="816.0" r="6.5" fill="#EA580C"/>
+    <text x="1144.0" y="819.3" text-anchor="middle" font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace' font-size="9.4" font-weight="800" fill="#FFFFFF">4</text>
+    <text x="1156.0" y="820.0" font-size="11.2" font-weight="700" fill="#9A3412"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>analyze_architecture</tspan></text>
+    <rect x="1010.8" y="982.8" width="166.4" height="18.5" rx="5" fill="#FFF7ED" fill-opacity="0.97" stroke="#EA580C" stroke-width="1.25"/>
+    <circle cx="1025.2" cy="992.0" r="6.5" fill="#EA580C"/>
+    <text x="1025.2" y="995.3" text-anchor="middle" font-family='ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace' font-size="9.4" font-weight="800" fill="#FFFFFF">5</text>
+    <text x="1037.2" y="996.0" font-size="11.2" font-weight="700" fill="#9A3412"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>ArchitectureReport</tspan></text>
   </g>
   <g id="legend" filter="url(#card-shadow)">
-    <rect x="807.0" y="918.0" width="769.0" height="74.0" rx="8" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
-    <circle cx="821.0" cy="935.0" r="2.8" fill="#EA580C"/>
-    <line x1="821.0" y1="935.0" x2="863.0" y2="935.0" stroke="#EA580C" stroke-width="2.8" marker-end="url(#arrow-main)"/>
-    <text x="875.0" y="939.0" font-size="11.5" font-weight="600" fill="#0F172A"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>Orange solid: primary zero-copy pipeline (mmap → Container → Model → Subgraph → ArchReport)</tspan></text>
-    <line x1="821.0" y1="955.0" x2="863.0" y2="955.0" stroke="#475569" stroke-width="1.7" marker-end="url(#arrow-sec)"/>
-    <text x="875.0" y="959.0" font-size="11.5" font-weight="400" fill="#475569"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>Gray solid: metadata, state/call topology, weight deduplication &amp; inspect / dag / dot exports</tspan></text>
-    <line x1="821.0" y1="975.0" x2="863.0" y2="975.0" stroke="#64748B" stroke-width="1.65" stroke-dasharray="5 3" marker-end="url(#arrow-dash)"/>
-    <text x="875.0" y="979.0" font-size="11.5" font-weight="400" fill="#475569"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>Gray dashed: optional standalone .tflite direct path &amp; offline HF config.json reconciliation</tspan></text>
+    <rect x="537.0" y="1118.0" width="1039.0" height="74.0" rx="8" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
+    <circle cx="551.0" cy="1135.0" r="2.8" fill="#EA580C"/>
+    <line x1="551.0" y1="1135.0" x2="593.0" y2="1135.0" stroke="#EA580C" stroke-width="2.8" marker-end="url(#arrow-main)"/>
+    <text x="605.0" y="1139.0" font-size="11.5" font-weight="600" fill="#0F172A"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>Orange solid: primary .litertlm flow (mmap → Container/TFLite parse → nested ContainerDag/ModelDag → ArchitectureReport → arch)</tspan></text>
+    <line x1="551.0" y1="1155.0" x2="593.0" y2="1155.0" stroke="#475569" stroke-width="1.7" marker-end="url(#arrow-sec)"/>
+    <text x="605.0" y="1159.0" font-size="11.5" font-weight="400" fill="#475569"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>Gray solid: metadata/tokenizer decoding, ContainerDag assembly, direct inspect/dag/dot(--level op) &amp; dual-input html/diff exports</tspan></text>
+    <line x1="551.0" y1="1175.0" x2="593.0" y2="1175.0" stroke="#64748B" stroke-width="1.65" stroke-dasharray="5 3" marker-end="url(#arrow-dash)"/>
+    <text x="605.0" y="1179.0" font-size="11.5" font-weight="400" fill="#475569"><tspan font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif'>Gray dashed: standalone .tflite direct path (→ ModelDag) &amp; optional offline HF config.json reconciliation (4 statuses)</tspan></text>
   </g>
 </svg>

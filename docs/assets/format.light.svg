@@ -1,0 +1,265 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1820" height="1860" viewBox="0 0 1820 1860" role="img" aria-labelledby="svg-title svg-desc" font-family='Inter, -apple-system, BlinkMacSystemFont, "Helvetica Neue", "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif'>
+  <title id="svg-title">model.litertlm Binary Container Nested Format Diagram</title>
+  <desc id="svg-desc">Complete LiteRT-LM (.litertlm) binary container nested layout diagram: 32-byte fixed prefix (LITERTLM magic, 3xu32 SemVer, 4B padding, u64 header_end_offset), FlatBuffers LiteRTLMMetaData header (system_metadata and section_metadata directory), and 16 KiB-aligned sections (TFLiteModel[], TFLiteWeights[], SP_Tokenizer, HF_Tokenizer_Zlib, LlmMetadataProto, ExecutorMetadataProto, EmbeddingMetadataProto, Text2SpeechMetadataProto, Speech2TextMetadataProto, Text2ImageMetadataProto, Any2AnyMetadataProto, and GenericBinaryData).</desc>
+  <rect width="100%" height="100%" fill="#F4F6F5"/>
+  <rect x="18.0" y="18.0" width="1784.0" height="1824.0" rx="18.0" fill="#FFFFFF" stroke="#28545A" stroke-width="3.20"/>
+  <text x="44.0" y="74.0" font-size="38.0" font-weight="700" fill="#17383D" font-family='ui-monospace, "SFMono-Regular", Menlo, Consolas, "Courier New", monospace'>model.litertlm</text>
+  <text x="1776.0" y="72.0" font-size="15.0" font-weight="500" fill="#4C6266" text-anchor="end">LiteRT-LM Binary Format Specification</text>
+  <text x="44.0" y="106.0" font-size="16.2" font-weight="400" fill="#334155">Nested boxes show containment; [] marks repeatable entries. Each model section may hold multiple subgraphs; directory and index fields record referenced locations.</text>
+  <rect x="44.0" y="128.0" width="480.0" height="268.0" rx="10.0" fill="#F3F6FA" stroke="#AAB9CB" stroke-width="1.50"/>
+  <a href="https://github.com/yuxuetr/parse-litertlm/blob/v0.7.0/src/container.rs#L386-L439" target="_blank"><title>View schema definition for Fixed Prefix · 32 Bytes</title>
+    <text x="59.0" y="160.0" font-size="20.0" font-weight="700" fill="#284669">Fixed Prefix · 32 Bytes</text>
+  </a>
+  <text x="59.0" y="186.0" font-size="14.8" font-weight="400" fill="#334155">Four little-endian fields laid out by file offset.</text>
+  <rect x="59.0" y="202.0" width="219.0" height="84.0" rx="6.0" fill="#FFFFFF" stroke="#AAB9CB" stroke-width="1.15"/>
+  <text x="71.0" y="228.0" font-size="16.5" font-weight="700" fill="#284669">[0, 8)</text>
+  <text x="71.0" y="251.0" font-size="14.4" font-weight="400" fill="#334155">ASCII magic LITERTLM</text>
+  <rect x="290.0" y="202.0" width="219.0" height="84.0" rx="6.0" fill="#FFFFFF" stroke="#AAB9CB" stroke-width="1.15"/>
+  <text x="302.0" y="228.0" font-size="16.5" font-weight="700" fill="#284669">[8, 20)</text>
+  <text x="302.0" y="251.0" font-size="14.4" font-weight="400" fill="#334155">major, minor, patch</text>
+  <text x="302.0" y="271.5" font-size="14.4" font-weight="400" fill="#334155">3 × u32</text>
+  <rect x="59.0" y="298.0" width="219.0" height="84.0" rx="6.0" fill="#FFFFFF" stroke="#AAB9CB" stroke-width="1.15"/>
+  <text x="71.0" y="324.0" font-size="16.5" font-weight="700" fill="#284669">[20, 24)</text>
+  <text x="71.0" y="347.0" font-size="14.4" font-weight="400" fill="#334155">4-byte alignment pad</text>
+  <rect x="290.0" y="298.0" width="219.0" height="84.0" rx="6.0" fill="#FFFFFF" stroke="#AAB9CB" stroke-width="1.15"/>
+  <text x="302.0" y="324.0" font-size="16.5" font-weight="700" fill="#284669">[24, 32)</text>
+  <text x="302.0" y="347.0" font-size="14.4" font-weight="400" fill="#334155">header_end_offset</text>
+  <text x="302.0" y="367.5" font-size="14.4" font-weight="400" fill="#334155">u64 byte offset</text>
+  <rect x="542.0" y="128.0" width="1234.0" height="268.0" rx="10.0" fill="#F3F6FA" stroke="#AAB9CB" stroke-width="1.50"/>
+  <a href="https://github.com/yuxuetr/parse-litertlm/blob/v0.7.0/schemas/litertlm_header_schema.fbs#L167" target="_blank"><title>View schema definition for Header Metadata · LiteRTLMMetaData</title>
+    <text x="557.0" y="160.0" font-size="20.0" font-weight="700" fill="#284669">Header Metadata · LiteRTLMMetaData</text>
+  </a>
+  <text x="557.0" y="186.0" font-size="14.8" font-weight="400" fill="#334155">FlatBuffer occupies [32, header_end_offset). Directory offsets are measured from file byte 0.</text>
+  <rect x="557.0" y="202.0" width="456.0" height="180.0" rx="6.0" fill="#FFFFFF" stroke="#AAB9CB" stroke-width="1.15"/>
+  <a href="https://github.com/yuxuetr/parse-litertlm/blob/v0.7.0/schemas/litertlm_header_schema.fbs#L94" target="_blank"><title>View schema definition for system_metadata</title>
+    <text x="569.0" y="228.0" font-size="16.5" font-weight="700" fill="#284669">system_metadata</text>
+  </a>
+  <text x="569.0" y="252.0" font-size="14.4" font-weight="400" fill="#334155">entries[] stores file-level key-value metadata.</text>
+  <text x="569.0" y="273.0" font-size="14.4" font-weight="400" fill="#334155">String keys with numeric, boolean, or string values.</text>
+  <rect x="569.0" y="296.0" width="432.0" height="74.0" rx="6.0" fill="#FFFFFF" stroke="#AAB9CB" stroke-width="1.15"/>
+  <a href="https://github.com/yuxuetr/parse-litertlm/blob/v0.7.0/schemas/litertlm_header_schema.fbs#L89" target="_blank"><title>View schema definition for KeyValuePair</title>
+    <text x="581.0" y="322.0" font-size="16.5" font-weight="700" fill="#284669">KeyValuePair</text>
+  </a>
+  <text x="581.0" y="345.0" font-size="14.4" font-weight="400" fill="#334155">key + VData (12 variants), decoded by type tag.</text>
+  <rect x="1025.0" y="202.0" width="736.0" height="180.0" rx="6.0" fill="#FFFFFF" stroke="#AAB9CB" stroke-width="1.15"/>
+  <a href="https://github.com/yuxuetr/parse-litertlm/blob/v0.7.0/schemas/litertlm_header_schema.fbs#L163" target="_blank"><title>View schema definition for section_metadata</title>
+    <text x="1037.0" y="228.0" font-size="16.5" font-weight="700" fill="#284669">section_metadata</text>
+  </a>
+  <text x="1037.0" y="252.0" font-size="14.4" font-weight="400" fill="#334155">Each SectionObject in objects[] describes one section.</text>
+  <rect x="1037.0" y="280.0" width="712.0" height="90.0" rx="6.0" fill="#FFFFFF" stroke="#AAB9CB" stroke-width="1.15"/>
+  <a href="https://github.com/yuxuetr/parse-litertlm/blob/v0.7.0/schemas/litertlm_header_schema.fbs#L156" target="_blank"><title>View schema definition for SectionObject</title>
+    <text x="1049.0" y="306.0" font-size="16.5" font-weight="700" fill="#284669">SectionObject</text>
+  </a>
+  <text x="1049.0" y="329.0" font-size="14.4" font-weight="400" fill="#334155">data_type · half-open range [begin_offset, end_offset)</text>
+  <text x="1049.0" y="349.5" font-size="14.4" font-weight="400" fill="#334155">items[] optional attrs: model_type, backend_constraint, sha256.</text>
+  <rect x="44.0" y="414.0" width="1732.0" height="1404.0" rx="10.0" fill="#F7F9FA" stroke="#99ACB1" stroke-width="2.00"/>
+  <a href="https://github.com/yuxuetr/parse-litertlm/blob/v0.7.0/schemas/litertlm_header_schema.fbs#L105" target="_blank"><title>View schema definition for Data Sections · Sections</title>
+    <text x="62.0" y="453.0" font-size="23.5" font-weight="700" fill="#2A4A52">Data Sections · Sections</text>
+  </a>
+  <text x="62.0" y="480.0" font-size="15.2" font-weight="400" fill="#334155">16 KiB aligned with optional inter-section padding. Types, counts &amp; order follow the directory; NONE = unset, Deprecated = obsolete.</text>
+  <rect x="62.0" y="498.0" width="1070.0" height="1134.0" rx="10.0" fill="#EBF7F2" stroke="#6DA692" stroke-width="2.00"/>
+  <a href="https://github.com/yuxuetr/parse-litertlm/blob/v0.7.0/schemas/tflite_schema.fbs#L1753" target="_blank"><title>View schema definition for TFLiteModel[]</title>
+    <text x="78.0" y="536.0" font-size="23.0" font-weight="700" fill="#165947">TFLiteModel[]</text>
+  </a>
+  <text x="78.0" y="562.0" font-size="15.0" font-weight="400" fill="#334155">One section per model component (e.g., language backbone, embedder, vision/audio encoder, adapter, MTP).</text>
+  <rect x="78.0" y="578.0" width="1038.0" height="958.0" rx="10.0" fill="#EBF7F2" stroke="#6DA692" stroke-width="1.45"/>
+  <a href="https://github.com/yuxuetr/parse-litertlm/blob/v0.7.0/schemas/tflite_schema.fbs#L1753" target="_blank"><title>View schema definition for tflite.Model · FlatBuffers Root Table ("TFL3")</title>
+    <text x="92.0" y="610.0" font-size="19.5" font-weight="700" fill="#165947">tflite.Model · FlatBuffers Root Table ("TFL3")</text>
+  </a>
+  <text x="92.0" y="635.0" font-size="14.6" font-weight="400" fill="#334155">version &amp; description identify the model; arrays below are owned by this FlatBuffer.</text>
+  <rect x="92.0" y="652.0" width="1010.0" height="562.0" rx="10.0" fill="#EDF4FC" stroke="#86A6CF" stroke-width="1.45"/>
+  <a href="https://github.com/yuxuetr/parse-litertlm/blob/v0.7.0/schemas/tflite_schema.fbs#L1665" target="_blank"><title>View schema definition for subgraphs[] · SubGraph</title>
+    <text x="106.0" y="683.0" font-size="19.0" font-weight="700" fill="#1E4B80">subgraphs[] · SubGraph</text>
+  </a>
+  <text x="106.0" y="708.0" font-size="14.6" font-weight="400" fill="#334155">Stores name, input/output tensor indices, and optional debug_metadata_index.</text>
+  <rect x="106.0" y="724.0" width="484.0" height="476.0" rx="8.0" fill="#EDF4FC" stroke="#86A6CF" stroke-width="1.35"/>
+  <a href="https://github.com/yuxuetr/parse-litertlm/blob/v0.7.0/schemas/tflite_schema.fbs#L293" target="_blank"><title>View schema definition for tensors[] · Tensor</title>
+    <text x="118.0" y="751.0" font-size="17.5" font-weight="700" fill="#1E4B80">tensors[] · Tensor</text>
+  </a>
+  <text x="118.0" y="776.0" font-size="14.4" font-weight="400" fill="#334155">name, type, shape, shape_signature, has_rank</text>
+  <text x="118.0" y="797.0" font-size="14.4" font-weight="400" fill="#334155">is_variable, buffer index, external_buffer ID.</text>
+  <rect x="118.0" y="814.0" width="460.0" height="178.0" rx="6.0" fill="#FFFFFF" stroke="#86A6CF" stroke-width="1.10"/>
+  <a href="https://github.com/yuxuetr/parse-litertlm/blob/v0.7.0/schemas/tflite_schema.fbs#L158" target="_blank"><title>View schema definition for quantization · QuantizationParameters</title>
+    <text x="129.0" y="839.0" font-size="16.2" font-weight="700" fill="#1E4B80">quantization · QuantizationParameters</text>
+  </a>
+  <text x="129.0" y="862.0" font-size="14.0" font-weight="400" fill="#334155">min, max, scale, zero_point, quantized_dimension</text>
+  <rect x="129.0" y="880.0" width="438.0" height="98.0" rx="6.0" fill="#FFFFFF" stroke="#86A6CF" stroke-width="1.15"/>
+  <a href="https://github.com/yuxuetr/parse-litertlm/blob/v0.7.0/schemas/tflite_schema.fbs#L77" target="_blank"><title>View schema definition for details · QuantizationDetails</title>
+    <text x="141.0" y="906.0" font-size="16.5" font-weight="700" fill="#1E4B80">details · QuantizationDetails</text>
+  </a>
+  <text x="141.0" y="929.0" font-size="14.4" font-weight="400" fill="#334155">Custom stores raw bytes; Blockwise / MultiAxis ref</text>
+  <text x="141.0" y="949.5" font-size="14.4" font-weight="400" fill="#334155">scale &amp; zero-point tensors + block size/shape/axes.</text>
+  <rect x="118.0" y="1004.0" width="460.0" height="94.0" rx="6.0" fill="#FFFFFF" stroke="#86A6CF" stroke-width="1.15"/>
+  <a href="https://github.com/yuxuetr/parse-litertlm/blob/v0.7.0/schemas/tflite_schema.fbs#L256" target="_blank"><title>View schema definition for sparsity · SparsityParameters</title>
+    <text x="130.0" y="1030.0" font-size="16.5" font-weight="700" fill="#1E4B80">sparsity · SparsityParameters</text>
+  </a>
+  <text x="130.0" y="1053.0" font-size="14.4" font-weight="400" fill="#334155">traversal_order, block_map, dim_metadata[]</text>
+  <text x="130.0" y="1073.5" font-size="14.4" font-weight="400" fill="#334155">Per-dim format, dense len, or CSR segments/indices.</text>
+  <rect x="118.0" y="1110.0" width="460.0" height="78.0" rx="6.0" fill="#FFFFFF" stroke="#86A6CF" stroke-width="1.15"/>
+  <a href="https://github.com/yuxuetr/parse-litertlm/blob/v0.7.0/schemas/tflite_schema.fbs#L284" target="_blank"><title>View schema definition for variant_tensors[] · VariantSubType</title>
+    <text x="130.0" y="1136.0" font-size="16.5" font-weight="700" fill="#1E4B80">variant_tensors[] · VariantSubType</text>
+  </a>
+  <text x="130.0" y="1159.0" font-size="14.4" font-weight="400" fill="#334155">Subtype shape, element type, and has_rank flag.</text>
+  <rect x="604.0" y="724.0" width="484.0" height="476.0" rx="8.0" fill="#EDF4FC" stroke="#86A6CF" stroke-width="1.35"/>
+  <a href="https://github.com/yuxuetr/parse-litertlm/blob/v0.7.0/schemas/tflite_schema.fbs#L1615" target="_blank"><title>View schema definition for operators[] · Operator</title>
+    <text x="616.0" y="751.0" font-size="17.5" font-weight="700" fill="#1E4B80">operators[] · Operator</text>
+  </a>
+  <text x="616.0" y="776.0" font-size="14.4" font-weight="400" fill="#334155">opcode_index, inputs[], outputs[], intermediates[]</text>
+  <text x="616.0" y="797.0" font-size="14.4" font-weight="400" fill="#334155">Plus mutating_variable_inputs &amp; debug_metadata_index.</text>
+  <rect x="616.0" y="814.0" width="460.0" height="236.0" rx="6.0" fill="#FFFFFF" stroke="#86A6CF" stroke-width="1.10"/>
+  <a href="https://github.com/yuxuetr/parse-litertlm/blob/v0.7.0/schemas/tflite_schema.fbs#L569" target="_blank"><title>View schema definition for builtin_options / builtin_options_2</title>
+    <text x="627.0" y="839.0" font-size="16.2" font-weight="700" fill="#1E4B80">builtin_options / builtin_options_2</text>
+  </a>
+  <text x="627.0" y="863.0" font-size="14.2" font-weight="400" fill="#334155">Op-specific option union tables: e.g., conv strides</text>
+  <text x="627.0" y="884.0" font-size="14.2" font-weight="400" fill="#334155">and padding, or IF / WHILE / CALL subgraph indices.</text>
+  <rect x="627.0" y="910.0" width="438.0" height="126.0" rx="6.0" fill="#FFFFFF" stroke="#86A6CF" stroke-width="1.15"/>
+  <a href="https://github.com/yuxuetr/parse-litertlm/blob/v0.7.0/schemas/tflite_schema.fbs#L1600" target="_blank"><title>View schema definition for StableHLOCompositeOptions</title>
+    <text x="639.0" y="936.0" font-size="16.5" font-weight="700" fill="#1E4B80">StableHLOCompositeOptions</text>
+  </a>
+  <text x="639.0" y="959.0" font-size="14.4" font-weight="400" fill="#334155">In builtin_options_2: composite name, version,</text>
+  <text x="639.0" y="979.5" font-size="14.4" font-weight="400" fill="#334155">decomposition_subgraph_index &amp; attributes bytes,</text>
+  <text x="639.0" y="1000.0" font-size="14.4" font-weight="400" fill="#334155">encoded per composite_attributes_format.</text>
+  <rect x="616.0" y="1064.0" width="460.0" height="124.0" rx="6.0" fill="#FFFFFF" stroke="#86A6CF" stroke-width="1.15"/>
+  <a href="https://github.com/yuxuetr/parse-litertlm/blob/v0.7.0/schemas/tflite_schema.fbs#L1615" target="_blank"><title>View schema definition for custom_options · Custom Payload</title>
+    <text x="628.0" y="1090.0" font-size="16.5" font-weight="700" fill="#1E4B80">custom_options · Custom Payload</text>
+  </a>
+  <text x="628.0" y="1113.0" font-size="14.4" font-weight="400" fill="#334155">custom_options_format (FlexBuffers) &amp; inline bytes.</text>
+  <text x="628.0" y="1133.5" font-size="14.4" font-weight="400" fill="#334155">Large blobs use large_custom_options_offset / size,</text>
+  <text x="628.0" y="1154.0" font-size="14.4" font-weight="400" fill="#334155">with offset &gt; 1 relative to this TFLiteModel start.</text>
+  <rect x="92.0" y="1228.0" width="498.0" height="94.0" rx="6.0" fill="#FFFFFF" stroke="#6DA692" stroke-width="1.15"/>
+  <a href="https://github.com/yuxuetr/parse-litertlm/blob/v0.7.0/schemas/tflite_schema.fbs#L1736" target="_blank"><title>View schema definition for signature_defs[] · SignatureDef</title>
+    <text x="104.0" y="1254.0" font-size="16.5" font-weight="700" fill="#165947">signature_defs[] · SignatureDef</text>
+  </a>
+  <text x="104.0" y="1277.0" font-size="14.4" font-weight="400" fill="#334155">signature_key &amp; subgraph_index select the entry graph.</text>
+  <text x="104.0" y="1297.5" font-size="14.4" font-weight="400" fill="#334155">inputs[] / outputs[] map port names to tensor indices.</text>
+  <rect x="604.0" y="1228.0" width="498.0" height="94.0" rx="6.0" fill="#FFFFFF" stroke="#6DA692" stroke-width="1.15"/>
+  <a href="https://github.com/yuxuetr/parse-litertlm/blob/v0.7.0/schemas/tflite_schema.fbs#L1578" target="_blank"><title>View schema definition for operator_codes[] · OperatorCode</title>
+    <text x="616.0" y="1254.0" font-size="16.5" font-weight="700" fill="#165947">operator_codes[] · OperatorCode</text>
+  </a>
+  <text x="616.0" y="1277.0" font-size="14.4" font-weight="400" fill="#334155">builtin_code / custom_code &amp; version identify each op.</text>
+  <text x="616.0" y="1297.5" font-size="14.4" font-weight="400" fill="#334155">Legacy files may use deprecated_builtin_code.</text>
+  <rect x="92.0" y="1334.0" width="498.0" height="94.0" rx="6.0" fill="#FFFFFF" stroke="#6DA692" stroke-width="1.15"/>
+  <a href="https://github.com/yuxuetr/parse-litertlm/blob/v0.7.0/schemas/tflite_schema.fbs#L1690" target="_blank"><title>View schema definition for buffers[] · Buffer</title>
+    <text x="104.0" y="1360.0" font-size="16.5" font-weight="700" fill="#165947">buffers[] · Buffer</text>
+  </a>
+  <text x="104.0" y="1383.0" font-size="14.4" font-weight="400" fill="#334155">Buffer.data stores inline bytes (idx 0 = empty sentinel).</text>
+  <text x="104.0" y="1403.5" font-size="14.4" font-weight="400" fill="#334155">offset / size (&gt; 1) locate appended bytes in section.</text>
+  <rect x="604.0" y="1334.0" width="498.0" height="94.0" rx="6.0" fill="#FFFFFF" stroke="#6DA692" stroke-width="1.15"/>
+  <a href="https://github.com/yuxuetr/parse-litertlm/blob/v0.7.0/schemas/tflite_schema.fbs#L1717" target="_blank"><title>View schema definition for metadata[] · Metadata</title>
+    <text x="616.0" y="1360.0" font-size="16.5" font-weight="700" fill="#165947">metadata[] · Metadata</text>
+  </a>
+  <text x="616.0" y="1383.0" font-size="14.4" font-weight="400" fill="#334155">Pairs a name with a buffer index storing payload bytes.</text>
+  <text x="616.0" y="1403.5" font-size="14.4" font-weight="400" fill="#334155">metadata_buffer[] is the legacy buffer-index list.</text>
+  <rect x="92.0" y="1440.0" width="498.0" height="82.0" rx="6.0" fill="#FFFFFF" stroke="#6DA692" stroke-width="1.15"/>
+  <a href="https://github.com/yuxuetr/parse-litertlm/blob/v0.7.0/schemas/tflite_schema.fbs#L1702" target="_blank"><title>View schema definition for external_buffer_groups[]</title>
+    <text x="104.0" y="1466.0" font-size="16.5" font-weight="700" fill="#165947">external_buffer_groups[]</text>
+  </a>
+  <text x="104.0" y="1489.0" font-size="14.4" font-weight="400" fill="#334155">Names each external weight buffer group.</text>
+  <rect x="604.0" y="1440.0" width="498.0" height="82.0" rx="6.0" fill="#FFFFFF" stroke="#6DA692" stroke-width="1.15"/>
+  <a href="https://github.com/yuxuetr/parse-litertlm/blob/v0.7.0/schemas/tflite_schema.fbs#L1707" target="_blank"><title>View schema definition for external_buffers[]</title>
+    <text x="616.0" y="1466.0" font-size="16.5" font-weight="700" fill="#165947">external_buffers[]</text>
+  </a>
+  <text x="616.0" y="1489.0" font-size="14.4" font-weight="400" fill="#334155">id, group, offset, length, packing for external slices.</text>
+  <rect x="78.0" y="1550.0" width="1038.0" height="68.0" rx="6.0" fill="#FFFFFF" stroke="#6DA692" stroke-width="1.15"/>
+  <a href="https://github.com/yuxuetr/parse-litertlm/blob/v0.7.0/schemas/tflite_schema.fbs#L1690" target="_blank"><title>View schema definition for Optional Appended Data · Inside Same TFLiteModel Section</title>
+    <text x="90.0" y="1576.0" font-size="16.5" font-weight="700" fill="#165947">Optional Appended Data · Inside Same TFLiteModel Section</text>
+  </a>
+  <text x="90.0" y="1599.0" font-size="14.4" font-weight="400" fill="#334155">Buffer.offset / size and Operator.large_custom_options_offset / size (&gt; 1) are relative to this TFLiteModel section start.</text>
+  <rect x="1150.0" y="498.0" width="608.0" height="104.0" rx="10.0" fill="#FCF4E9" stroke="#CFA971" stroke-width="1.50"/>
+  <a href="https://github.com/yuxuetr/parse-litertlm/blob/v0.7.0/src/tflite.rs#L529-L620" target="_blank"><title>View schema definition for TFLiteWeights[]</title>
+    <text x="1165.0" y="530.0" font-size="20.0" font-weight="700" fill="#7D5015">TFLiteWeights[]</text>
+  </a>
+  <text x="1165.0" y="557.0" font-size="14.8" font-weight="400" fill="#334155">External weight section paired by model_type / backend_constraint.</text>
+  <text x="1165.0" y="579.0" font-size="14.8" font-weight="400" fill="#334155">Located from TFLiteModel via ExternalBuffer group, offset &amp; length.</text>
+  <rect x="1150.0" y="616.0" width="608.0" height="178.0" rx="10.0" fill="#FCF4E9" stroke="#CFA971" stroke-width="1.50"/>
+  <a href="https://github.com/yuxuetr/parse-litertlm/blob/v0.7.0/src/tokenizer.rs#L250" target="_blank"><title>View schema definition for SP_Tokenizer</title>
+    <text x="1165.0" y="648.0" font-size="20.0" font-weight="700" fill="#7D5015">SP_Tokenizer</text>
+  </a>
+  <text x="1165.0" y="674.0" font-size="14.8" font-weight="400" fill="#334155">SentencePiece ModelProto</text>
+  <rect x="1165.0" y="690.0" width="578.0" height="88.0" rx="6.0" fill="#FFFFFF" stroke="#CFA971" stroke-width="1.15"/>
+  <a href="https://github.com/yuxuetr/parse-litertlm/blob/v0.7.0/src/tokenizer.rs#L250" target="_blank"><title>View schema definition for Vocabulary &amp; Config</title>
+    <text x="1177.0" y="716.0" font-size="16.5" font-weight="700" fill="#7D5015">Vocabulary &amp; Config</text>
+  </a>
+  <text x="1177.0" y="739.0" font-size="14.4" font-weight="400" fill="#334155">pieces[] stores token text, score &amp; type; trainer_spec holds</text>
+  <text x="1177.0" y="759.5" font-size="14.4" font-weight="400" fill="#334155">model type &amp; special IDs; normalizer_spec defines rules.</text>
+  <rect x="1150.0" y="808.0" width="608.0" height="178.0" rx="10.0" fill="#FCF4E9" stroke="#CFA971" stroke-width="1.50"/>
+  <a href="https://github.com/yuxuetr/parse-litertlm/blob/v0.7.0/src/tokenizer.rs#L103-L171" target="_blank"><title>View schema definition for HF_Tokenizer_Zlib</title>
+    <text x="1165.0" y="840.0" font-size="20.0" font-weight="700" fill="#7D5015">HF_Tokenizer_Zlib</text>
+  </a>
+  <text x="1165.0" y="866.0" font-size="14.8" font-weight="400" fill="#334155">8-byte LE uncompressed length + zlib-compressed tokenizer JSON.</text>
+  <rect x="1165.0" y="882.0" width="578.0" height="88.0" rx="6.0" fill="#FFFFFF" stroke="#CFA971" stroke-width="1.15"/>
+  <a href="https://github.com/yuxuetr/parse-litertlm/blob/v0.7.0/src/tokenizer.rs#L103-L171" target="_blank"><title>View schema definition for tokenizer JSON</title>
+    <text x="1177.0" y="908.0" font-size="16.5" font-weight="700" fill="#7D5015">tokenizer JSON</text>
+  </a>
+  <text x="1177.0" y="931.0" font-size="14.4" font-weight="400" fill="#334155">Model type, vocab, added tokens &amp; model fields (e.g. merges).</text>
+  <text x="1177.0" y="951.5" font-size="14.4" font-weight="400" fill="#334155">Optional normalizer, pre_tokenizer, post_processor, decoder.</text>
+  <rect x="1150.0" y="1000.0" width="608.0" height="348.0" rx="10.0" fill="#F5F1FA" stroke="#B29EC9" stroke-width="1.50"/>
+  <a href="https://github.com/yuxuetr/parse-litertlm/blob/v0.7.0/schemas/proto/llm_metadata.proto#L215" target="_blank"><title>View schema definition for LlmMetadataProto</title>
+    <text x="1165.0" y="1032.0" font-size="20.0" font-weight="700" fill="#5E487E">LlmMetadataProto</text>
+  </a>
+  <text x="1165.0" y="1058.0" font-size="14.8" font-weight="400" fill="#334155">Runtime &amp; multimodal configuration for LLMs.</text>
+  <rect x="1165.0" y="1074.0" width="578.0" height="86.0" rx="6.0" fill="#FFFFFF" stroke="#B29EC9" stroke-width="1.15"/>
+  <a href="https://github.com/yuxuetr/parse-litertlm/blob/v0.7.0/schemas/proto/llm_metadata.proto#L215" target="_blank"><title>View schema definition for Model, Tokens &amp; Context</title>
+    <text x="1177.0" y="1100.0" font-size="16.5" font-weight="700" fill="#5E487E">Model, Tokens &amp; Context</text>
+  </a>
+  <text x="1177.0" y="1123.0" font-size="14.4" font-weight="400" fill="#334155">Model type, max_num_tokens, start/stop/pad/suppress tokens,</text>
+  <text x="1177.0" y="1143.5" font-size="14.4" font-weight="400" fill="#334155">KV init, min runtime; multimodal image/video/audio preproc.</text>
+  <rect x="1165.0" y="1172.0" width="578.0" height="66.0" rx="6.0" fill="#FFFFFF" stroke="#B29EC9" stroke-width="1.15"/>
+  <a href="https://github.com/yuxuetr/parse-litertlm/blob/v0.7.0/schemas/proto/sampler_params.proto#L23" target="_blank"><title>View schema definition for sampler_params · Sampling</title>
+    <text x="1177.0" y="1198.0" font-size="16.5" font-weight="700" fill="#5E487E">sampler_params · Sampling</text>
+  </a>
+  <text x="1177.0" y="1221.0" font-size="14.4" font-weight="400" fill="#334155">Type, k, p, temperature, seed, backend &amp; exact log-probs flag.</text>
+  <rect x="1165.0" y="1250.0" width="578.0" height="84.0" rx="6.0" fill="#FFFFFF" stroke="#B29EC9" stroke-width="1.15"/>
+  <a href="https://github.com/yuxuetr/parse-litertlm/blob/v0.7.0/schemas/proto/llm_metadata.proto#L215" target="_blank"><title>View schema definition for Prompts, Channels &amp; Tool Calling</title>
+    <text x="1177.0" y="1276.0" font-size="16.5" font-weight="700" fill="#5E487E">Prompts, Channels &amp; Tool Calling</text>
+  </a>
+  <text x="1177.0" y="1299.0" font-size="14.4" font-weight="400" fill="#334155">Role affixes, Jinja template, channel delimiters, reasoning/</text>
+  <text x="1177.0" y="1319.5" font-size="14.4" font-weight="400" fill="#334155">tool-calling flags, and tool_call_config fence/syntax rules.</text>
+  <rect x="1150.0" y="1362.0" width="608.0" height="270.0" rx="10.0" fill="#F5F1FA" stroke="#B29EC9" stroke-width="1.50"/>
+  <a href="https://github.com/yuxuetr/parse-litertlm/blob/v0.7.0/schemas/proto/executor_metadata.proto#L144" target="_blank"><title>View schema definition for ExecutorMetadataProto</title>
+    <text x="1165.0" y="1394.0" font-size="20.0" font-weight="700" fill="#5E487E">ExecutorMetadataProto</text>
+  </a>
+  <text x="1165.0" y="1420.0" font-size="14.8" font-weight="400" fill="#334155">Stateful buffer &amp; backend execution parameters.</text>
+  <rect x="1165.0" y="1436.0" width="578.0" height="106.0" rx="6.0" fill="#FFFFFF" stroke="#B29EC9" stroke-width="1.15"/>
+  <a href="https://github.com/yuxuetr/parse-litertlm/blob/v0.7.0/schemas/proto/executor_metadata.proto#L110" target="_blank"><title>View schema definition for llm_executor_metadata</title>
+    <text x="1177.0" y="1462.0" font-size="16.5" font-weight="700" fill="#5E487E">llm_executor_metadata</text>
+  </a>
+  <text x="1177.0" y="1485.0" font-size="14.4" font-weight="400" fill="#334155">max_history_size, attention mask type &amp; sliding window size.</text>
+  <text x="1177.0" y="1505.5" font-size="14.4" font-weight="400" fill="#334155">state_buffers[] defines prefill/decode ports, update policy,</text>
+  <text x="1177.0" y="1526.0" font-size="14.4" font-weight="400" fill="#334155">state type, sequence_axis, and min/max sequence length.</text>
+  <rect x="1165.0" y="1554.0" width="578.0" height="64.0" rx="6.0" fill="#FFFFFF" stroke="#B29EC9" stroke-width="1.15"/>
+  <a href="https://github.com/yuxuetr/parse-litertlm/blob/v0.7.0/schemas/proto/executor_metadata.proto#L126" target="_blank"><title>View schema definition for llm_npu_executor_metadata</title>
+    <text x="1177.0" y="1580.0" font-size="16.5" font-weight="700" fill="#5E487E">llm_npu_executor_metadata</text>
+  </a>
+  <text x="1177.0" y="1603.0" font-size="14.4" font-weight="400" fill="#334155">NPU sampling, HW masking, cache update &amp; PLE switches.</text>
+  <rect x="62.0" y="1648.0" width="556.0" height="70.0" rx="6.0" fill="#FFFFFF" stroke="#AAB9CB" stroke-width="1.15"/>
+  <a href="https://github.com/google-ai-edge/LiteRT-LM/blob/45904bdf93f4379d0a9b07da28102b160952ff7f/runtime/proto/embedding_metadata.proto" target="_blank"><title>View schema definition for EmbeddingMetadataProto</title>
+    <text x="74.0" y="1674.0" font-size="16.5" font-weight="700" fill="#284669">EmbeddingMetadataProto</text>
+  </a>
+  <text x="74.0" y="1697.0" font-size="14.4" font-weight="400" fill="#334155">Embedding model type, start/stop tokens, length &amp; audio preproc.</text>
+  <rect x="632.0" y="1648.0" width="556.0" height="70.0" rx="6.0" fill="#FFFFFF" stroke="#AAB9CB" stroke-width="1.15"/>
+  <a href="https://github.com/google-ai-edge/LiteRT-LM/blob/45904bdf93f4379d0a9b07da28102b160952ff7f/runtime/proto/text2speech_metadata.proto" target="_blank"><title>View schema definition for Text2SpeechMetadataProto</title>
+    <text x="644.0" y="1674.0" font-size="16.5" font-weight="700" fill="#284669">Text2SpeechMetadataProto</text>
+  </a>
+  <text x="644.0" y="1697.0" font-size="14.4" font-weight="400" fill="#334155">TTS model type, output sample rate &amp; supported languages.</text>
+  <rect x="1202.0" y="1648.0" width="556.0" height="70.0" rx="6.0" fill="#FFFFFF" stroke="#AAB9CB" stroke-width="1.15"/>
+  <a href="https://github.com/google-ai-edge/LiteRT-LM/blob/45904bdf93f4379d0a9b07da28102b160952ff7f/runtime/proto/speech2text_metadata.proto" target="_blank"><title>View schema definition for Speech2TextMetadataProto</title>
+    <text x="1214.0" y="1674.0" font-size="16.5" font-weight="700" fill="#284669">Speech2TextMetadataProto</text>
+  </a>
+  <text x="1214.0" y="1697.0" font-size="14.4" font-weight="400" fill="#334155">ASR model type, sample rate, spectrogram features &amp; tokens.</text>
+  <rect x="62.0" y="1730.0" width="556.0" height="70.0" rx="6.0" fill="#FFFFFF" stroke="#AAB9CB" stroke-width="1.15"/>
+  <a href="https://github.com/google-ai-edge/LiteRT-LM/blob/45904bdf93f4379d0a9b07da28102b160952ff7f/runtime/proto/text2image_metadata.proto" target="_blank"><title>View schema definition for Text2ImageMetadataProto</title>
+    <text x="74.0" y="1756.0" font-size="16.5" font-weight="700" fill="#284669">Text2ImageMetadataProto</text>
+  </a>
+  <text x="74.0" y="1779.0" font-size="14.4" font-weight="400" fill="#334155">Image generation model type &amp; model-specific config.</text>
+  <rect x="632.0" y="1730.0" width="556.0" height="70.0" rx="6.0" fill="#FFFFFF" stroke="#AAB9CB" stroke-width="1.15"/>
+  <a href="https://github.com/google-ai-edge/LiteRT-LM/blob/45904bdf93f4379d0a9b07da28102b160952ff7f/runtime/proto/any2any_metadata.proto" target="_blank"><title>View schema definition for Any2AnyMetadataProto</title>
+    <text x="644.0" y="1756.0" font-size="16.5" font-weight="700" fill="#284669">Any2AnyMetadataProto</text>
+  </a>
+  <text x="644.0" y="1779.0" font-size="14.4" font-weight="400" fill="#334155">Multimodal model type, I/O sample rates, prompt &amp; languages.</text>
+  <rect x="1202.0" y="1730.0" width="556.0" height="70.0" rx="6.0" fill="#FFFFFF" stroke="#AAB9CB" stroke-width="1.15"/>
+  <a href="https://github.com/yuxuetr/parse-litertlm/blob/v0.7.0/schemas/litertlm_header_schema.fbs#L105" target="_blank"><title>View schema definition for GenericBinaryData</title>
+    <text x="1214.0" y="1756.0" font-size="16.5" font-weight="700" fill="#284669">GenericBinaryData</text>
+  </a>
+  <text x="1214.0" y="1779.0" font-size="14.4" font-weight="400" fill="#334155">Custom binary payload; internal structure defined by writer.</text>
+</svg>

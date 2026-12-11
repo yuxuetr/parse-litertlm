@@ -17,10 +17,22 @@ Modern on-device `.litertlm` bundles can exceed **27 GiB** across multiple `TFLi
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/arch.dark.svg">
   <source media="(prefers-color-scheme: light)" srcset="docs/assets/arch.light.svg">
-  <img alt="Rust parse-litertlm 0.7.0 zero-copy binary parser and neural architecture recovery architecture diagram: read-only mmap inputs (.litertlm bundle, standalone .tflite, optional local HF config.json) flow through Layer 1 Container, Protobuf, and Tokenizer decoders, Layer 2 ModelDag (SignatureDefs, state feedback loops, call graph, deduplicated weights), Layer 3 SubgraphDag (all 80 non-empty BuiltinOptions/BuiltinOptions2, FlexBuffers custom/composite attrs, tensor quantization, sparsity, and tiny inline control constants), Layer 4 semantic architecture recovery (residual spine, GDN/QSA/SWA/KV-Shared/MoE/PLE/ViT/Audio Conformer/MTP/Adapters, quantization audit, static memory footprint, and offline tri-state HF config reconciliation), to CLI, HTML Explorer, Model Explorer JSON, and Rust library outputs (inspect, dag, dot, arch, diff)." src="docs/assets/arch.light.svg" width="100%">
+  <img alt="Rust parse-litertlm 0.7.0 binary parser and neural architecture recovery architecture diagram: read-only mmap inputs (.litertlm bundle skipping bulk weights by default unless --verify-sha256 is set, standalone .tflite via TFL3, and optional local HF config.json) feed Binary Decoders (Container Parser, Protobuf Decoders, Tokenizer Decoders with unidirectional token ID resolution, and TFLite Parser decoding 80 non-deprecated, non-empty option tables) to construct the nested 3-layer structured DAG IR (ContainerDag enclosing ModelDag enclosing SubgraphDag, plus container metadata). Direct DAG outputs serve inspect, dag JSON (ContainerDag or ModelDag), and default dot --level op; Level-4 Semantic Architecture Recovery (src/arch/) consumes ContainerDag or standalone ModelDag to produce ArchitectureReport with quantization audit, static memory_estimate, multimodal Audio/MTP/Adapters, and optional 4-status HF Config Reconciliation (src/hf_config.rs), feeding dot (--level arch/--layer), arch (text/JSON/--html/--model-explorer-json with selected ModelDags), and diff A B (src/diff.rs)." src="docs/assets/arch.light.svg" width="100%">
 </picture>
 
-*Figure: `parse-litertlm` 0.7.0 Architecture Diagram (Zero-Copy `mmap` → Layer 1 Container → Layer 2 Model Graph → Layer 3 Subgraph DAG → Layer 4 Semantic Arch, Memory & Diff → CLI / HTML Explorer / Library Outputs).*
+*Figure: `parse-litertlm` 0.7.0 Architecture Diagram (Read-Only `mmap` → Binary Decoders → Nested `ContainerDag`/`ModelDag`/`SubgraphDag` IR → Level-4 Arch, Memory & HF Check → `inspect` / `dag` / `dot` / `arch` / `diff`).*
+
+---
+
+## `.litertlm` Binary Container Format
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/format.dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/format.light.svg">
+  <img alt="Complete LiteRT-LM (.litertlm) binary container nested layout diagram: 32-byte fixed prefix (LITERTLM magic, 3xu32 SemVer, 4B padding, u64 header_end_offset), FlatBuffers LiteRTLMMetaData header (system_metadata and section_metadata directory), and 16 KiB-aligned sections (TFLiteModel[], TFLiteWeights[], SP_Tokenizer, HF_Tokenizer_Zlib, LlmMetadataProto, ExecutorMetadataProto, EmbeddingMetadataProto, Text2SpeechMetadataProto, Speech2TextMetadataProto, Text2ImageMetadataProto, Any2AnyMetadataProto, and GenericBinaryData)." src="docs/assets/format.light.svg" width="100%">
+</picture>
+
+*Figure: `.litertlm` Binary Container Nested Structure (32-Byte Fixed Prefix · `LiteRTLMMetaData` Header · 16 KiB-Aligned `TFLiteModel[]`, `TFLiteWeights[]`, Tokenizer & Protobuf Sections — open the SVG directly to click through to schema definitions).*
 
 ---
 

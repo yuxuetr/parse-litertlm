@@ -17,10 +17,22 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/arch-zh.dark.svg">
   <source media="(prefers-color-scheme: light)" srcset="docs/assets/arch-zh.light.svg">
-  <img alt="Rust parse-litertlm 0.7.0 零拷贝二进制解析与网络架构还原架构图：自上而下涵盖只读 mmap 输入（.litertlm 模型包、独立 .tflite、可选本地 HF config.json）、Layer 1 容器与元数据解码（container.rs、proto.rs、tokenizer.rs）、Layer 2 模型图（ModelDag、状态反馈回路与跨子图调用、物理权重去重）、Layer 3 子图数据流 DAG（全部 80 个非空 BuiltinOptions/BuiltinOptions2、FlexBuffers 自定义与复合属性、张量量化/稀疏/极小内联控制常量）、Layer 4 语义级网络架构还原（残差主干、GDN/QSA/SWA/KV-Shared/MoE/PLE/ViT/Audio Conformer/MTP/适配器、量化参数审计、静态端侧内存估算与离线三态 HF 对账），输出 inspect、dag、dot、arch（含离线 HTML 浏览器与 Model Explorer JSON）与 diff。" src="docs/assets/arch-zh.light.svg" width="100%">
+  <img alt="Rust parse-litertlm 0.7.0 二进制解析与网络架构还原架构图：只读 mmap 输入（默认跳过大块权重内容、--verify-sha256 读取已签名段的 .litertlm 模型包，通过 TFL3 直通的独立 .tflite，以及可选本地 HF config.json）进入二进制解析与解码层（容器解析器、Protobuf 解码器、单向 Token ID 反查的内置分词器解码以及覆盖 80 个非废弃非空选项表的 TFLite 解析器），组装为嵌套三层结构化 DAG IR（ContainerDag 包含 ModelDag 与容器元数据，ModelDag 包含 SubgraphDag）。解析结果可直接输出 inspect、dag JSON 与默认 dot --level op；Layer 4 语义架构还原（src/arch/）接收 ContainerDag 或独立 ModelDag，结合量化审计、静态内存估算 memory_estimate、多模态 Audio/MTP/适配器与 4 种状态的离线 HF 配置核对（src/hf_config.rs）产出 ArchitectureReport，驱动 dot（--level arch/--layer）、arch（终端/JSON/--html/--model-explorer-json 双输入导出）与 diff A B（src/diff.rs）。" src="docs/assets/arch-zh.light.svg" width="100%">
 </picture>
 
-*图：`parse-litertlm` 0.7.0 零拷贝二进制解析与架构还原架构图（只读映射输入 → 容器与元数据 → 模型图 → 子图 DAG → 语义架构还原、内存估算与对比 → CLI / HTML 浏览器 / 库输出）。*
+*图：`parse-litertlm` 0.7.0 架构图（只读 `mmap` 输入 → 二进制解析解码 → 嵌套 `ContainerDag`/`ModelDag`/`SubgraphDag` IR → Level-4 语义架构/内存估算/HF 核对 → `inspect` / `dag` / `dot` / `arch` / `diff`）。*
+
+---
+
+## `.litertlm` 容器文件结构
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/format-zh.dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/format-zh.light.svg">
+  <img alt="LiteRT-LM (.litertlm) 完整二进制容器嵌套结构图：包含 32 字节固定前缀（LITERTLM 魔数、3×u32 版本、4B 填充、u64 header_end_offset）、FlatBuffers LiteRTLMMetaData 头部（system_metadata 与 section_metadata 目录）以及按 16 KiB 对齐的数据段（TFLiteModel[]、TFLiteWeights[]、SP_Tokenizer、HF_Tokenizer_Zlib、LlmMetadataProto、ExecutorMetadataProto、EmbeddingMetadataProto、Text2SpeechMetadataProto、Speech2TextMetadataProto、Text2ImageMetadataProto、Any2AnyMetadataProto 与 GenericBinaryData）。" src="docs/assets/format-zh.light.svg" width="100%">
+</picture>
+
+*图：`.litertlm` 二进制容器嵌套结构（32 字节固定前缀 · `LiteRTLMMetaData` 头部 · 按 16 KiB 对齐的 `TFLiteModel[]`、`TFLiteWeights[]`、分词器与 Protobuf 数据段；直接打开 SVG 可点击跳转对应 Schema 定义）。*
 
 ---
 
